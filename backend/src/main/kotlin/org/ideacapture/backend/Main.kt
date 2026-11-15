@@ -308,7 +308,8 @@ private class BackendStore(path: Path, private val vault: Path, private val inbo
     private fun cleanup() {
         Files.newDirectoryStream(inbox, ".idea-capture-*.tmp").use { files ->
             for (path in files) {
-                val match = Regex("^\\.idea-capture-([a-f0-9-]{36})-([a-f0-9-]{36})\\.tmp$").matchEntire(path.fileName.toString()) ?: continue
+                // Capture IDs retain every accepted UUID spelling; only the generated attempt has fixed width.
+                val match = Regex("^\\.idea-capture-(.+)-([a-f0-9-]{36})\\.tmp$").matchEntire(path.fileName.toString()) ?: continue
                 val state = status(match.groupValues[1])?.state
                 if (state == "delivered" || state == "accepted") runCatching { Files.deleteIfExists(path); directorySync() }
             }

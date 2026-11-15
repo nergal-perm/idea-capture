@@ -93,6 +93,7 @@ with tempfile.TemporaryDirectory(prefix='idea-capture-delivery-') as temp:
             bp=launch('backend',dict(benv,TEST_PHASE='published',TEST_CONTROL=str(control)),'org.ideacapture.backend.FaultBackendKt')
             cp=launch('client-service',cenv);d=service()
             c=command('Positive complete publication evidence 🐈\n'+('Exact Unicode 🐈\n'*1000))
+            c['captureId']='1-1-1-1-1' if '--alias-only' in sys.argv else 'A'+c['captureId'][1:].upper()
             assert local('/v1/submissions/'+str(uuid.uuid4()),'PUT',c)[0]==200
             await_value(lambda:(control/'reached').exists(),'visible publication')
             bp.kill();bp.wait(timeout=5)
@@ -100,8 +101,9 @@ with tempfile.TemporaryDirectory(prefix='idea-capture-delivery-') as temp:
             await_value(lambda:remote(c['captureId'])[0]==200,'backend recovery')
             assert remote(c['captureId'])[1]['state']=='delivered', remote(c['captureId'])
             await_value(lambda:local('/v1/queue')[1]==[],'positive evidence cleanup')
+            assert len(list(inbox.iterdir()))==1 and next(inbox.iterdir()).suffix=='.md',list(inbox.iterdir())
             print('PASS: complete intended file establishes delivered after crash before directory sync')
-            if '--positive-only' in sys.argv: sys.exit(0)
+            if '--positive-only' in sys.argv or '--alias-only' in sys.argv: sys.exit(0)
             stop(bp)
             control=t/'absent';control.mkdir()
             bp=launch('backend',dict(benv,TEST_PHASE='publishing_committed',TEST_CONTROL=str(control)),'org.ideacapture.backend.FaultBackendKt')
