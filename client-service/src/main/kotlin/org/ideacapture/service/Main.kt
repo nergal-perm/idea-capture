@@ -51,14 +51,14 @@ private fun saveFailure(failure: Throwable, knownNotCommitted: Boolean): Service
 }
 
 fun runService(beforeCommit: () -> Unit = {}, afterCommit: () -> Unit = {},
-    configureStorage: (SQLiteConnection) -> Unit = {}, beforeSchemaCommit: () -> Unit = {}, observeFailure: (Exception) -> Unit = {}, afterAccount: () -> Unit = {}) {
+    configureStorage: (SQLiteConnection) -> Unit = {}, beforeSchemaCommit: () -> Unit = {}, observeFailure: (Exception) -> Unit = {}, afterAccount: () -> Unit = {}, beforeCleanupCommit: () -> Unit = {}) {
     val state = stateDirectory()
     Files.createDirectories(state)
     Files.setPosixFilePermissions(state, PosixFilePermissions.fromString("rwx------"))
     FileChannel.open(state.resolve("owner.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
         val lock = channel.tryLock() ?: error("Client service already owns this queue")
         lock.use {
-            val queue = SqliteQueue(state.resolve("queue.sqlite").toString(), ::inputFingerprint, beforeCommit, configureStorage, beforeSchemaCommit)
+            val queue = SqliteQueue(state.resolve("queue.sqlite").toString(), ::inputFingerprint, beforeCommit, configureStorage, beforeSchemaCommit, beforeCleanupCommit)
             val captures = LocalCaptures(queue, ::inputFingerprint) { input ->
                 UUID.fromString(input.captureId)
                 val now = OffsetDateTime.parse(input.capturedAt)
@@ -121,6 +121,8 @@ fun runService(beforeCommit: () -> Unit = {}, afterCommit: () -> Unit = {},
                             call.respond(HttpStatusCode.Conflict, ServiceError("Submission already committed with different content"))
                         } catch (_: java.time.format.DateTimeParseException) {
                             call.respond(HttpStatusCode.BadRequest, ServiceError("Invalid originating timestamp", "save_not_committed"))
+                        } catch (_: UnsupportedCaptureVersion) {
+                            call.respond(HttpStatusCode.BadRequest, ServiceError("Unsupported capture version; upgrade the application", "unsupported_version", "protocol_intervention"))
                         } catch (_: IllegalArgumentException) {
                             call.respond(HttpStatusCode.BadRequest, ServiceError("Use version 1 and a nonempty comment"))
                         } catch (failure: Exception) {

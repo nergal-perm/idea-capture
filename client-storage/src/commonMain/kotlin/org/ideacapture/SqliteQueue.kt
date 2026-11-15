@@ -8,7 +8,8 @@ import kotlinx.serialization.json.Json
 
 /** Platform fault ports are inert in production; assertions use the public service. */
 class SqliteQueue(path: String, private val fingerprint: (SaveComment) -> String,
-    private val beforeCommit: () -> Unit = {}, configure: (SQLiteConnection) -> Unit = {}, beforeSchemaCommit: () -> Unit = {}) : LocalQueue {
+    private val beforeCommit: () -> Unit = {}, configure: (SQLiteConnection) -> Unit = {}, beforeSchemaCommit: () -> Unit = {},
+    private val beforeCleanupCommit: () -> Unit = {}) : LocalQueue {
     private val db: SQLiteConnection = BundledSQLiteDriver().open(path)
     init {
         try {
@@ -92,6 +93,7 @@ class SqliteQueue(path: String, private val fingerprint: (SaveComment) -> String
                 it.bindText(1, id); it.step()
             }
             db.prepare("DELETE FROM captures WHERE capture_id=?").use { it.bindText(1, id); it.step() }
+            beforeCleanupCommit()
         }
     }
     override fun deliveryState(id: String, state: String) {

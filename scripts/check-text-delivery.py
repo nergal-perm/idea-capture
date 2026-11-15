@@ -45,7 +45,8 @@ def launch(module, env, main=None):
         command = [str(ROOT/'desktop/build/compose/binaries/main/app/IdeaCapture/bin/IdeaCapture'), '--backend' if module=='backend' else '--service']
     if main:
         command = [JAVA + '/bin/java', '-cp', (ROOT / module / 'build/fault-classpath.txt').read_text(), main]
-    p = subprocess.Popen(command, env=dict(os.environ, **env), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    environment=dict(os.environ); environment.pop("IDEA_CAPTURE_BACKEND_URL",None); environment.update(env)
+    p = subprocess.Popen(command, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     processes.append(p)
     return p
 def stop(p):
@@ -63,7 +64,9 @@ with tempfile.TemporaryDirectory(prefix='idea-capture-delivery-') as temp:
             try:
                 conn.request(self.command,self.path,self.rfile.read(int(self.headers.get('Content-Length','0'))),{'Content-Type':'application/json'})
                 r=conn.getresponse(); data=r.read(); self.send_response(r.status); self.send_header('Content-Type','application/json'); self.end_headers(); self.wfile.write(data)
-            except OSError: self.send_error(503)
+            except OSError:
+                try: self.send_error(503)
+                except OSError: pass  # Expected when a fault kills the requesting process.
             finally: conn.close()
         def log_message(self,*args): pass
     proxy = http.server.ThreadingHTTPServer(('127.0.0.1',0),Proxy)
@@ -138,13 +141,90 @@ with tempfile.TemporaryDirectory(prefix='idea-capture-delivery-') as temp:
         for key,value in [('comment','changed'),('category','task'),('capturedAt','2026-11-14T23:59:57.123-11:00'),('source',{'text':'changed'})]:
             assert remote(cmd['captureId'],'PUT',dict(original,**{key:value}))[0]==409
         assert remote(str(uuid.uuid4()),'PUT',original)[0]==400
-        assert remote(cmd['captureId'],'PUT',dict(original,version=99))[0]==400
+        unsupported=remote(cmd['captureId'],'PUT',dict(original,version=99))
+        assert unsupported[0]==400 and unsupported[1]['code']=='unsupported_version' and unsupported[1]['cause']=='protocol_intervention', unsupported
         assert remote(cmd['captureId'],'PUT',dict(original,unknown=True))[0]==400
         for field,value in [('title','Metadata title'),('application','Zotero'),('filename','Original.pdf')]:
             empty=dict(original,id=str(uuid.uuid4()),source={'context':{field:{'value':value,'provenance':'received'}}})
             assert remote(empty['id'],'PUT',empty)[0]==400 and remote(empty['id'])[0]==404
 
         print('PASS A10: immutable fingerprint, ID/version/unknown-field errors across permanent receipt')
+        # Withhold an actual backend delivered status AFTER its durable receipt.
+        # The request-thread checkpoint (not the worker checkpoint) holds GET's response.
+        for owner_action in ['rename','move','process','delete']:
+            stop(cp);stop(bp)
+            control=t/('receipt-'+owner_action);control.mkdir()
+            bp=launch('backend',dict(benv,TEST_PHASE='delivered_response',TEST_CONTROL=str(control)),'org.ideacapture.backend.FaultBackendKt')
+            cp=launch('client-service',cenv);d=service()
+            c=command('Receipt response lost before '+owner_action,source={'text':'Exact source remains', 'context':{'filename':{'value':'Original 🐈.pdf','provenance':'received'}}},category='fact')
+            route='/v1/submissions/'+str(uuid.uuid4())
+            assert local(route,'PUT',c)[0]==200
+            await_value(lambda:(control/'reached').exists(),'durable receipt before backend delivered response')
+            matched=[p for p in inbox.glob('*.md') if c['captureId'] in p.read_text()]
+            assert len(matched)==1
+            note=matched[0]; original_bytes=note.read_bytes()
+            assert c['comment'].encode() in original_bytes and b'Exact source remains' in original_bytes
+            cp.kill();cp.wait(timeout=5);bp.kill();bp.wait(timeout=5)
+            cp=launch('client-service',{k:v for k,v in cenv.items() if k!='IDEA_CAPTURE_BACKEND_URL'});d=service()
+            assert local(route)[0]==200 and len(local('/v1/queue')[1])==1
+            changed_note=note
+            if owner_action=='rename': changed_note=note.with_name('Owner renamed receipt note.md');note.rename(changed_note)
+            elif owner_action=='move': changed_note=processed/('Moved '+note.name);note.rename(changed_note)
+            elif owner_action=='process': note.write_bytes(original_bytes.replace(b'processingStatus: unprocessed',b'processingStatus: processed')+b'\nOwner processing bytes\n')
+            else: note.unlink()
+            expected=None if owner_action=='delete' else changed_note.read_bytes()
+            stop(cp);bp=launch('backend',benv);cp=launch('client-service',cenv);d=service()
+            await_value(lambda:local('/v1/queue')[1]==[],'receipt cleanup after '+owner_action)
+            assert local(route)[0]==404 and remote(c['captureId'])[1]['state']=='delivered'
+            if expected is not None: assert changed_note.read_bytes()==expected
+            assert sum(c['captureId'] in p.read_text() for p in vault.rglob('*.md'))==(0 if owner_action=='delete' else 1)
+            # Concurrent matching receipt requests return the one immutable recorded result.
+            desc=dict(version=1,id=c['captureId'],comment=c['comment'],capturedAt=c['capturedAt'],localDate='2026-11-14',utcOffset='-11:00',source=c['source'],category=c['category'])
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                replay=list(pool.map(lambda _:remote(c['captureId'],'PUT',desc),range(16)))
+            assert all(code==200 and value==replay[0][1] and value['state']=='delivered' for code,value in replay)
+            assert sum(c['captureId'] in p.read_text() for p in vault.rglob('*.md'))==(0 if owner_action=='delete' else 1)
+            print('PASS A13/A16: backend delivered response lost after receipt; both processes SIGKILL; '+owner_action+' preserved; concurrent receipt replay never republishes')
+
+        # Kill the actual confirmed cleanup transaction after deletions, before COMMIT.
+        stop(cp);control=t/'cleanup';control.mkdir()
+        cp=launch('client-service',dict(cenv,TEST_PHASE='cleanup',TEST_CONTROL=str(control)),'org.ideacapture.service.DeliveryFaultServiceKt');d=service()
+        c=command('Interrupted confirmed local cleanup');route='/v1/submissions/'+str(uuid.uuid4())
+        assert local(route,'PUT',c)[0]==200
+        await_value(lambda:(control/'reached').exists(),'confirmed cleanup before real SQLite COMMIT')
+        assert remote(c['captureId'])[1]['state']=='delivered'
+        published=[p for p in inbox.glob('*.md') if c['captureId'] in p.read_text()];assert len(published)==1
+        before=published[0].read_bytes();cp.kill();cp.wait(timeout=5)
+        cp=launch('client-service',{k:v for k,v in cenv.items() if k!='IDEA_CAPTURE_BACKEND_URL'});d=service()
+        assert local(route)[0]==200 and len(local('/v1/queue')[1])==1
+        stop(cp);cp=launch('client-service',cenv);d=service()
+        await_value(lambda:local('/v1/queue')[1]==[],'automatic cleanup after interrupted transaction')
+        assert local(route)[0]==404 and published[0].read_bytes()==before
+        assert sum(c['captureId'] in p.read_text() for p in vault.rglob('*.md'))==1
+        # Reopen again: neither local capture nor unaccounted submission survives.
+        stop(cp);cp=launch('client-service',cenv);d=service()
+        assert local('/v1/queue')[1]==[] and local(route)[0]==404
+        print('PASS A16: SIGKILL inside actual confirmed cleanup rolls back both local copies; restart silently completes atomic deletion with no history')
+        # Local client holds the changed-ID copy when a permanent backend receipt differs.
+        stop(cp)
+        cp=launch('client-service',{k:v for k,v in cenv.items() if k!='IDEA_CAPTURE_BACKEND_URL'});d=service()
+        conflict=dict(c,comment='Changed description reusing delivered identity');route='/v1/submissions/'+str(uuid.uuid4())
+        assert local(route,'PUT',conflict)[0]==200
+        invalid=local(route,'PUT',dict(conflict,version=99))
+        assert invalid[0]==400 and invalid[1]['code']=='unsupported_version' and invalid[1]['cause']=='protocol_intervention', invalid
+        assert local(route)[0]==200
+        stop(cp);cp=launch('client-service',cenv);d=service()
+        await_value(lambda:local('/v1/queue')[1][0]['state']=='identity_conflict','permanent changed-description error')
+        assert local(route)[0]==200 and local('/v1/queue')[1][0]['capture']['comment']==conflict['comment']
+        assert published[0].read_bytes()==before and remote(c['captureId'])[1]['state']=='delivered'
+        stop(cp);cp=launch('client-service',cenv);d=service()
+        assert local(route)[0]==200 and local('/v1/queue')[1][0]['state']=='identity_conflict'
+        stop(cp)
+        # Keep this intervention-required copy in its own durable store for the rest of the campaign.
+        cenv=dict(cenv,IDEA_CAPTURE_STATE_DIR=str(t/'continued-client'));client=t/'continued-client'
+        cp=launch('client-service',cenv);d=service()
+        print('PASS A10/A16: explicit unsupported-version rejection and changed-ID intervention retain accepted client data and recorded backend result')
+
         source_only=dict(original,id=str(uuid.uuid4()));source_only.pop('comment')
         assert remote(source_only['id'],'PUT',source_only)[0] in (200,202)
         # Each category, source-only, context-only and comment-only travel over actual production HTTPS.

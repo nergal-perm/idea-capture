@@ -31,6 +31,8 @@ interface CaptureBackend {
     fun status(id: String): DeliveryStatus?
     fun submit(capture: CaptureDescription): DeliveryStatus
 }
+class DeliveryProtocolError(val code: String) : Exception("Delivery requires protocol intervention")
+
 class DeliveryOrchestrator(private val queue: LocalQueue, private val backend: CaptureBackend,
     private val fingerprint: (SaveComment) -> String) {
     fun scan() {
@@ -38,10 +40,14 @@ class DeliveryOrchestrator(private val queue: LocalQueue, private val backend: C
             val capture = item.capture
             try {
                 val result = backend.status(capture.id) ?: backend.submit(capture)
-                if (result.version != 1 || result.captureId != capture.id || result.fingerprint != fingerprint(capture.command())) {
+                if (result.version != 1) {
+                    queue.deliveryState(capture.id, "unsupported_version")
+                } else if (result.captureId != capture.id || result.fingerprint != fingerprint(capture.command())) {
                     queue.deliveryState(capture.id, "identity_conflict")
                 } else if (result.state == "delivered") queue.confirmed(capture.id, result.fingerprint)
                 else queue.deliveryState(capture.id, result.state)
+            } catch (failure: DeliveryProtocolError) {
+                queue.deliveryState(capture.id, failure.code)
             } catch (_: Exception) { /* Retain the complete copy; next platform opportunity retries status first. */ }
         }
     }
