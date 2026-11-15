@@ -61,20 +61,16 @@ try:
  origin=Origin()
  source={'text':expected.decode(),'context':{'title':None,'url':{'value':subprocess.check_output(['wl-paste','--no-newline','--type','chromium/x-source-url']).decode(),'provenance':'received'},'application':{'value':'Chromium','provenance':'received'},'filename':None}}
  env=dict(os.environ,IDEA_CAPTURE_STATE_DIR=str(state));env.pop('IDEA_CAPTURE_BACKEND_URL',None)
- pidfile=EVIDENCE/'ui-pid'
- wrapper=EVIDENCE/'native-launcher'
- wrapper.write_text('#!/usr/bin/env python3\nimport os,sys\nfrom pathlib import Path\nPath('+repr(str(pidfile))+').write_text(str(os.getpid()))\nos.execv('+repr(str(launcher))+',['+repr(str(launcher))+']+sys.argv[1:])\n');wrapper.chmod(0o700)
- adapter=subprocess.Popen(['python3',str(ROOT/'scripts/capture-chromium.py'),'--launcher',str(wrapper)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
- for _ in range(200):
-  if pidfile.exists():break
-  time.sleep(.05)
- assert pidfile.exists()
+ adapter=subprocess.run(['python3',str(ROOT/'scripts/capture-chromium.py'),'--launcher',str(launcher)],env=env,timeout=40,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+ assert adapter.returncode==0,'Source adapter did not receive bounded launch acceptance'
  class UI:
-  pid=int(pidfile.read_text())
+  pid=int((state/'ui/process.pid').read_text())
   def poll(self):
    try:os.kill(self.pid,0);return None
    except ProcessLookupError:return 0
-  def wait(self,timeout):return adapter.wait(timeout=timeout)
+  def wait(self,timeout):
+   until=time.monotonic()+timeout
+   while self.poll() is None and time.monotonic()<until:time.sleep(.025)
   def terminate(self):os.kill(self.pid,15)
  ui=UI()
  w=own_window(ui)
@@ -107,7 +103,10 @@ try:
  captures=service.queue();assert len(captures)==1
  expected=dict(source,context=dict(source['context'],title={'value':'native manual title','provenance':'manual'}))
  assert captures[0]['capture']['source']==expected and captures[0]['capture']['comment']=='' and captures[0]['capture']['category'] is None
- ui.wait(timeout=10)
+ for _ in range(200):
+  if not any(w['pid']==ui.pid for w in json.loads(subprocess.check_output(['hyprctl','clients','-j']))):break
+  time.sleep(.025)
+ assert ui.poll() is None,'The memory-only UI owner should survive hidden'
  for _ in range(80):
   if active()==origin.pid:break
   time.sleep(.05)

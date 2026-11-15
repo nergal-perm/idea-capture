@@ -28,6 +28,16 @@ public class NativeFormKeys { public static void main(String[] a) throws Excepti
 }}''')
 subprocess.run([str(JAVA.parent/'javac'),str(keys)],check=True)
 service=m.Service(state); ui=None; origin=None; actions=[]
+class Owner:
+ def __init__(self,pid):self.pid=pid
+ def poll(self):
+  try:os.kill(self.pid,0);return None
+  except ProcessLookupError:return 0
+ def terminate(self):os.kill(self.pid,15)
+ def wait(self,timeout):
+  until=time.monotonic()+timeout
+  while self.poll() is None and time.monotonic()<until:time.sleep(.025)
+
 def own_window(process):
  for _ in range(200):
   windows=[w for w in json.loads(subprocess.check_output(['hyprctl','clients','-j'])) if w['pid']==process.pid]
@@ -58,6 +68,8 @@ try:
  env=dict(os.environ,IDEA_CAPTURE_STATE_DIR=str(state));env.pop('IDEA_CAPTURE_BACKEND_URL',None)
  ui=subprocess.Popen([str(launcher),'--source-stdin','--return-window',ow['address'],'--return-pid',str(origin.pid)],stdin=subprocess.PIPE,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
  ui.stdin.write(json.dumps(source,ensure_ascii=False).encode());ui.stdin.close()
+ assert ui.wait(timeout=35)==0,'Public launcher did not accept input'
+ ui=Owner(int((state/'ui/process.pid').read_text()))
  w=own_window(ui);time.sleep(.8);screenshot('initial-form')
  (EVIDENCE/'ready.json').write_text(json.dumps({'uiPid':ui.pid,'originPid':origin.pid,'windowAt':w['at'],'windowSize':w['size']}))
  hits=os.environ.get('IDEA_CAPTURE_NATIVE_HITS')
@@ -77,7 +89,10 @@ try:
  captures=service.queue();assert len(captures)==1
  expected=dict(source,context=dict(source['context'],title={'value':'native manual title','provenance':'manual'}))
  assert captures[0]['capture']['source']==expected and captures[0]['capture']['comment']=='' and captures[0]['capture']['category'] is None
- ui.wait(timeout=10)
+ for _ in range(200):
+  if not any(w['pid']==ui.pid for w in json.loads(subprocess.check_output(['hyprctl','clients','-j']))):break
+  time.sleep(.025)
+ assert ui.poll() is None,'The memory-only UI owner should survive hidden'
  for _ in range(80):
   if active()==origin.pid:break
   time.sleep(.05)
