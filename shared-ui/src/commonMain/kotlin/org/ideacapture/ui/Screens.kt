@@ -60,7 +60,7 @@ fun CaptureForm(source: SourceMaterial, comment: String, category: String?, edit
 
 @Composable
 fun QueueScreen(queue: List<QueuedCapture>, error: String?, onNewCapture: () -> Unit,
-    onResolve: (QueuedCapture, String) -> Unit, resolvingIds: Set<String> = emptySet()) {
+    onResolve: (QueuedCapture, String) -> Unit, resolvingIds: Set<String> = emptySet(), onRetry: (QueuedCapture) -> Unit = {}) {
     Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Delivery queue", style = MaterialTheme.typography.h5)
         Button(onClick = onNewCapture) { Text("New capture") }
@@ -77,10 +77,22 @@ fun QueueScreen(queue: List<QueuedCapture>, error: String?, onNewCapture: () -> 
                 Card(Modifier.fillMaxWidth(), elevation = 2.dp) {
                     Column(Modifier.padding(12.dp)) {
                         Text(label.replace('\n', ' ').replace('\r', ' ').take(80))
-                        Text("${capture.capturedAt} · $composition · ${capture.category ?: "No category"} · ${item.state}", style = MaterialTheme.typography.caption)
+                        val stateLabel = when(item.state) {
+                            "waiting" -> "Waiting for delivery"
+                            "network_unavailable" -> "Waiting for connection or backend"
+                            "accepted" -> "Backend preparing delivery"
+                            "publishing" -> "Publication outcome pending"
+                            "uncertain" -> "Uncertain delivery"
+                            else -> "Repair required: ${item.state}"
+                        }
+                        Text("${capture.capturedAt} · $composition · ${capture.category ?: "No category"} · $stateLabel", style = MaterialTheme.typography.caption)
+                        item.reason?.let { Text(it) }
+                        if(item.state != "uncertain" || item.resolution != null || item.errorCode != null) {
+                            Text(if((item.errorCode ?: item.state) in setOf("unsupported_version", "identity_conflict", "invalid_capture", "resolution_conflict", "access_denied", "invalid_response", "backend_configuration")) "Waiting for repair and Retry" else "Next check: ${item.nextAttemptAt}", style = MaterialTheme.typography.caption)
+                            OutlinedButton(enabled = capture.id !in resolvingIds, onClick = { onRetry(item) }) { Text(if(item.resolution != null) "Retry saved decision" else "Retry") }
+                        }
                         if (item.state == "uncertain") {
                             Text("Uncertain delivery", style = MaterialTheme.typography.subtitle2)
-                            item.reason?.let { Text(it) }
                             if (item.resolution != null) Text("Decision saved on this device; waiting for the backend.")
                             val enabled = item.uncertaintyToken != null && item.resolution == null && capture.id !in resolvingIds
                             Button(enabled = enabled, onClick = { onResolve(item, "confirm_prior_delivery") }) { Text("Confirm prior delivery") }

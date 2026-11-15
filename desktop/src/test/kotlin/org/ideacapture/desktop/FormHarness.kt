@@ -109,6 +109,27 @@ class FormHarness {
         ui.onNodeWithText("Save").performClick()
         ui.waitUntil(10000) { ui.onAllNodes(hasText("Queue source with missing title", substring = true)).fetchSemanticsNodes().isNotEmpty() && ui.onAllNodesWithText("Delivery queue").fetchSemanticsNodes().isNotEmpty() }
     }
+    @Test fun queueResolutionUsesTheActualService() {
+        ui.setContent { CaptureApp(false, onExit = { exited = true }) }
+        val label = if(System.getenv("TEST_QUEUE_ACTION") == "confirm_prior_delivery") "Confirm prior delivery" else "Authorize another publication"
+        ui.waitUntil(12000) { ui.onAllNodesWithText(label, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(hasText("Publication could not be established", substring = true)).assertExists()
+        ui.onNodeWithText(label, useUnmergedTree = true).performScrollTo().performClick()
+        ui.waitUntil(20000) { ui.onAllNodesWithText("No pending captures").fetchSemanticsNodes().isNotEmpty() }
+    }
+    @Test fun queueRetryUsesTheActualServiceAfterRepair() {
+        ui.setContent { CaptureApp(false, onExit = { exited = true }) }
+        ui.waitUntil(12000) { ui.onAllNodesWithText("Retry", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(hasText("Source + comment", substring = true) and hasText("fact", substring = true)).assertExists()
+        ui.onNode(hasText("Repair required:", substring = true)).assertExists()
+        ui.onNodeWithText("Waiting for repair and Retry").assertExists()
+        val control = java.nio.file.Path.of(System.getenv("TEST_FORM_CONTROL"))
+        java.nio.file.Files.writeString(control.resolve("queue-observed"), "observed")
+        ui.waitUntil(20000) { java.nio.file.Files.exists(control.resolve("repaired")) }
+        ui.onNodeWithText("Retry", useUnmergedTree = true).performScrollTo().performClick()
+        java.nio.file.Files.writeString(control.resolve("retry-clicked"), "clicked")
+        ui.waitUntil(20000) { ui.onAllNodesWithText("No pending captures").fetchSemanticsNodes().isNotEmpty() }
+    }
     @Test fun eachCategoryIsOptionalAndEditableBeforeSave() {
         val category = System.getenv("TEST_CATEGORY") ?: return
         ui.setContent { CaptureApp(true, onExit = { exited = true }) }
