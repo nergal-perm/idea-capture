@@ -97,6 +97,8 @@ background title generation. The plugin's shared backend integration, voice inpu
 
 A separate [Kotlin local-save development slice](docs/development/local-save.md) now supplies shared JVM/Android Compose source/comment/category screens, a headless loopback service, a durable shared SQLite queue and an application-owned runtime. Its separate backend now publishes text captures through verified HTTPS into a configured Inbox and silently removes confirmed captures. The headless service persists bounded retry schedules, recovers an offline backlog with the UI closed and exposes queue repair/Retry and explicit uncertainty decisions; see the [text delivery protocol and development checks](docs/development/text-delivery.md). The [text capture form](docs/development/capture-form.md) uses the complete immutable text contract and optional received/manual source context. The separate [Chromium Copy adapter](docs/development/chromium-source.md) passes exact selected text and available URI context into that form. It does not replace the installed plugin. The selected common contracts/core/storage/UI graph compiles for Android; that build is not an Android client.
 
+The [Linux distribution and lifecycle commands](docs/development/installed-linux.md) install content-addressed releases with the owned Java runtime, stable launch/source commands and distinct headless systemd user services. Configuration, accepted captures and permanent backend receipts stay outside releases; installation preserves the legacy plugin/menu until the later cutover.
+
 See the [plugin README](apps/omarchy/README.md) for installation and validation.
 
 The [Wayfinder map](https://github.com/nergal-perm/idea-capture/issues/1) tracks

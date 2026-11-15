@@ -1,0 +1,8 @@
+{
+  "idea-capture": {
+    "icon": "󰎞",
+    "label": "Idea Capture",
+    "description": "Capture source material or a thought",
+    "action": "idea-capture --capture"
+  }
+}
