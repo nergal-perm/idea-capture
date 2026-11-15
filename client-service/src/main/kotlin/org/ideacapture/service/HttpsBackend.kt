@@ -27,22 +27,26 @@ class HttpsBackend(baseUrl: String) : CaptureBackend {
             val code = runCatching { Json.decodeFromString<ServiceError>(response.body()).code }.getOrNull()
             throw DeliveryProtocolError(if (code in listOf("unsupported_version", "identity_conflict", "invalid_capture", "resolution_conflict")) code!! else "invalid_capture")
         }
-        check(false) { "Backend request unavailable" }
+        if (response.statusCode() in listOf(401, 403)) throw DeliveryProtocolError("access_denied")
+        if (response.statusCode() in 400..499) throw DeliveryProtocolError("invalid_response")
+        error("Backend request unavailable")
     }
+    private fun decode(body: String): DeliveryStatus = try { Json.decodeFromString(body) }
+        catch (_: Exception) { throw DeliveryProtocolError("invalid_response") }
     override fun resolve(id: String, decision: ResolveUncertainty): DeliveryStatus {
         val response = request("$id/resolution", Json.encodeToString(decision), true)
         checkResponse(response, listOf(200))
-        return Json.decodeFromString(response.body())
+        return decode(response.body())
     }
     override fun status(id: String): DeliveryStatus? {
         val response = request(id, null)
         if (response.statusCode() == 404) return null
         checkResponse(response, listOf(200))
-        return Json.decodeFromString(response.body())
+        return decode(response.body())
     }
     override fun submit(capture: CaptureDescription): DeliveryStatus {
         val response = request(capture.id, Json.encodeToString(capture))
         checkResponse(response, listOf(200, 202))
-        return Json.decodeFromString(response.body())
+        return decode(response.body())
     }
 }

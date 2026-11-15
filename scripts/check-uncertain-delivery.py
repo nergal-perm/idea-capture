@@ -24,7 +24,7 @@ JAVA = os.environ.get('JAVA_HOME', '')
 processes = []
 def await_value(fn, message):
     last = None
-    for _ in range(240):
+    for _ in range(800):
         try:
             last = fn()
             if last: return last
@@ -57,6 +57,8 @@ with tempfile.TemporaryDirectory(prefix='idea-capture-delivery-') as temp:
     subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-keyout',str(t/'key.pem'),'-out',str(t/'cert.pem'),'-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     subprocess.run([JAVA+'/bin/keytool','-importcert','-noprompt','-alias','synthetic-ca','-file',str(t/'cert.pem'),'-keystore',str(t/'trust.p12'),'-storepass','synthetic-test'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     with socket.socket() as s: s.bind(('127.0.0.1',0)); backend_port = s.getsockname()[1]
+    hold_status_id = None
+    held_status = threading.Event(); release_status = threading.Event()
     class Proxy(http.server.BaseHTTPRequestHandler):
         def do_GET(self): self.forward()
         def do_PUT(self): self.forward()
@@ -65,7 +67,10 @@ with tempfile.TemporaryDirectory(prefix='idea-capture-delivery-') as temp:
             conn = http.client.HTTPConnection('127.0.0.1', backend_port, timeout=4)
             try:
                 conn.request(self.command,self.path,self.rfile.read(int(self.headers.get('Content-Length','0'))),{'Content-Type':'application/json'})
-                r=conn.getresponse(); data=r.read(); self.send_response(r.status); self.send_header('Content-Type','application/json'); self.end_headers(); self.wfile.write(data)
+                r=conn.getresponse(); data=r.read()
+                if self.command=='GET' and self.path.endswith('/'+str(hold_status_id)):
+                    held_status.set(); release_status.wait(5)
+                self.send_response(r.status); self.send_header('Content-Type','application/json'); self.end_headers(); self.wfile.write(data)
             except OSError:
                 try: self.send_error(503)
                 except OSError: pass  # Expected when a fault kills the requesting process.
@@ -219,6 +224,33 @@ with tempfile.TemporaryDirectory(prefix='idea-capture-delivery-') as temp:
             bp=launch('backend',benv)
             status=await_value(lambda:remote(capture['captureId'])[1] if remote(capture['captureId'])[0]==200 else None,'uncertain fixture recovery')
             return capture,route,status
+        # An old response must not erase a decision saved while HTTPS is in flight.
+        c,route,status=make_uncertain('Decision saved while older status response is held')
+        await_value(lambda:any(x['capture']['id']==c['captureId'] and x['state']=='uncertain' for x in local('/v1/queue')[1]),'race durable local episode')
+        hold_status_id=c['captureId']
+        assert local('/v1/captures/'+c['captureId']+'/retry','POST')[0]==200
+        assert held_status.wait(5)
+        decision=dict(fingerprint=status['fingerprint'],uncertaintyToken=status['uncertaintyToken'],action='confirm_prior_delivery')
+        assert local('/v1/captures/'+c['captureId']+'/resolution','POST',decision)[0]==200
+        pending=next(x for x in local('/v1/queue')[1] if x['capture']['id']==c['captureId'])
+        assert pending['resolution']==decision and pending['uncertaintyToken']==status['uncertaintyToken']
+        hold_status_id=None;release_status.set()
+        await_value(lambda:local('/v1/queue')[1]==[],'decision preserved across old status application')
+        assert local(route)[0]==404 and remote(c['captureId'])[1]['state']=='delivered'
+        assert not any(c['captureId'] in p.read_text() for p in inbox.glob('*.md'))
+        print('PASS: decision saved during held actual HTTPS status survives old response; original episode confirms and both rows clean')
+        if '--race-only' in sys.argv: sys.exit(0)
+        if '--ui-only' in sys.argv:
+            for action in ['confirm_prior_delivery','authorize_new_attempt']:
+                c,route,status=make_uncertain('Actual Compose queue '+action)
+                await_value(lambda:any(x['capture']['id']==c['captureId'] and x['state']=='uncertain' for x in local('/v1/queue')[1]),'actual queue episode')
+                environment=dict(os.environ,**cenv,TEST_FORM_CAMPAIGN='1',TEST_QUEUE_ACTION=action)
+                result=subprocess.run([JAVA+'/bin/java','-Djava.awt.headless=true','-cp',(ROOT/'desktop/build/form-classpath.txt').read_text(),'org.ideacapture.desktop.FormHarnessKt','queueResolutionUsesTheActualService'],env=environment,capture_output=True,text=True,timeout=30)
+                assert result.returncode==0,result.stdout+result.stderr
+                assert local(route)[0]==404 and local('/v1/queue')[1]==[]
+                assert sum(c['captureId'] in p.read_text() for p in inbox.glob('*.md'))==(1 if action=='authorize_new_attempt' else 0)
+                print('PASS: actual common Compose '+action+' callback reaches real local service, HTTPS, backend and atomic cleanup')
+            sys.exit(0)
         for action in ['confirm_prior_delivery','authorize_new_attempt']:
             for phase in ['decision_before_commit','decision_committed']:
                 c,route,status=make_uncertain(action+' '+phase)
@@ -301,7 +333,8 @@ with tempfile.TemporaryDirectory(prefix='idea-capture-delivery-') as temp:
             c=command('Receipt storage failure '+str(remove));route='/v1/submissions/'+str(uuid.uuid4())
             assert local(route,'PUT',c)[0]==200
             await_value(lambda:remote(c['captureId'])[0]==200 and remote(c['captureId'])[1]['state']=='publishing','failed receipt storage')
-            time.sleep(.3)
+            await_value(lambda: 'storage' in (remote(c['captureId'])[1].get('reason') or '').lower(),'truthful failed publishing storage reason')
+            await_value(lambda: any(x['capture']['id']==c['captureId'] and 'restart the backend' in (x.get('reason') or '') for x in local('/v1/queue')[1]),'queue safe storage/outcome guidance')
             assert local(route)[0]==200
             visible=[p for p in inbox.glob('*.md') if c['captureId'] in p.read_text()];assert len(visible)==1
             if remove: visible[0].unlink()
@@ -314,5 +347,6 @@ with tempfile.TemporaryDirectory(prefix='idea-capture-delivery-') as temp:
             await_value(lambda:local('/v1/queue')[1]==[],'receipt storage recovery cleanup')
         print('PASS: actual SQLite readonly failures at decision/receipt writes never acknowledge; removed file remains uncertain')
     finally:
+        release_status.set()
         for p in reversed(processes): stop(p)
         proxy.shutdown();proxy.server_close()
