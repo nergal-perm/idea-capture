@@ -8,6 +8,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import org.ideacapture.*
 
@@ -16,9 +18,13 @@ fun CaptureForm(source: SourceMaterial, comment: String, category: String?, edit
     busy: Boolean, recovering: Boolean, error: String?, message: String?,
     onSource: (SourceMaterial) -> Unit, onComment: (String) -> Unit, onCategory: (String?) -> Unit,
     onSave: () -> Unit, onDismiss: () -> Unit) {
+    val commentFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { commentFocus.requestFocus() }
     Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("New capture", style = MaterialTheme.typography.h5)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(comment, onComment, Modifier.fillMaxWidth().focusRequester(commentFocus), enabled = editable,
+                label = { Text("Your own comment") }, minLines = 3, maxLines = 6)
             OutlinedTextField(source.text, { onSource(source.copy(text = it)) }, Modifier.fillMaxWidth(), enabled = editable,
                 label = { Text("Source material") }, minLines = 3, maxLines = 6)
             Text("Source context · optional", style = MaterialTheme.typography.subtitle2)
@@ -35,8 +41,6 @@ fun CaptureForm(source: SourceMaterial, comment: String, category: String?, edit
             field("Link", context.url) { context.copy(url = it) }
             field("Application", context.application) { context.copy(application = it) }
             field("Filename", context.filename) { context.copy(filename = it) }
-            OutlinedTextField(comment, onComment, Modifier.fillMaxWidth(), enabled = editable,
-                label = { Text("Your own comment") }, minLines = 3, maxLines = 6)
             var choosing by remember { mutableStateOf(false) }
             Box {
                 OutlinedButton(onClick = { choosing = true }, enabled = editable) { Text("Category: ${category ?: "none"}") }
@@ -52,9 +56,9 @@ fun CaptureForm(source: SourceMaterial, comment: String, category: String?, edit
         message?.let { Text(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(enabled = !busy, onClick = onSave) { Text(if (busy) "Saving…" else if (recovering) "Retry save" else "Save") }
-            TextButton(enabled = !busy, onClick = onDismiss) { Text("Dismiss") }
+            TextButton(onClick = onDismiss) { Text("Dismiss") }
         }
-        Text("Unsaved input stays in memory only. Closing the app clears it.", style = MaterialTheme.typography.caption)
+        Text("Draft stays in memory while the app runs. Quit or restart clears it.", style = MaterialTheme.typography.caption)
     }
 }
 
@@ -104,4 +108,15 @@ fun QueueScreen(queue: List<QueuedCapture>, error: String?, onNewCapture: () -> 
             }
         }
     }
+}
+
+/** Platform-free choice: an unresolved immutable Save can only be resumed. */
+@Composable
+fun DraftReplacementDialog(locked: Boolean, onReplace: () -> Unit, onResume: () -> Unit) {
+    AlertDialog(onDismissRequest = onResume,
+        title = { Text("Replace unsaved draft?") },
+        text = { Text(if (locked) "The current save may already be committed. Return to the existing draft and recover its Save before accepting another source. The incoming material has not been saved."
+            else "Replacing discards the current unsaved source, comment, context and category. The incoming material will remain separate; nothing is merged.") },
+        confirmButton = { TextButton(onClick = onReplace, enabled = !locked) { Text("Discard draft and replace") } },
+        dismissButton = { TextButton(onClick = onResume) { Text("Return to existing draft") } })
 }
