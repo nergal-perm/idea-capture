@@ -16,6 +16,9 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.OffsetDateTime
+import java.security.MessageDigest
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.SQLiteException
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.runBlocking
@@ -28,18 +31,39 @@ fun stateDirectory(): Path = System.getenv("IDEA_CAPTURE_STATE_DIR")?.let(Path::
 
 fun main() = runService()
 
-fun runService() {
+fun inputFingerprint(input: SaveComment): String = MessageDigest.getInstance("SHA-256")
+    .digest(Json { encodeDefaults = true }.encodeToString(input).toByteArray(Charsets.UTF_8))
+    .joinToString("") { "%02x".format(it) }
+
+private fun saveFailure(failure: Throwable, knownNotCommitted: Boolean): ServiceError {
+    val cause = if (failure is SaveNotCommitted) failure.cause ?: failure else failure
+    // AndroidX exposes SQLite result codes only through this stable prefix.
+    // Never return the raw exception: it may include paths or statement details.
+    val sqliteCode = if (cause is SQLiteException)
+        Regex("^Error code: ([0-9]+),").find(cause.message.orEmpty())?.groupValues?.get(1)?.toIntOrNull()?.and(255) else null
+    val (kind, action) = when (sqliteCode) {
+        13 -> "storage_full" to "Storage is full. Free space on this device, then Retry save."
+        3, 8, 14, 23 -> "storage_access" to "Cannot write capture storage. Fix storage permissions or access, then Retry save."
+        10 -> "storage_io" to "Capture storage could not be written. Check the device storage, then Retry save."
+        else -> "service_unavailable" to "Local save could not be confirmed. Restore the client service, then Retry save."
+    }
+    return ServiceError(action, if (knownNotCommitted) "save_not_committed" else "save_outcome_unknown", kind)
+}
+
+fun runService(beforeCommit: () -> Unit = {}, afterCommit: () -> Unit = {},
+    configureStorage: (SQLiteConnection) -> Unit = {}, beforeSchemaCommit: () -> Unit = {}, observeFailure: (Exception) -> Unit = {}, afterAccount: () -> Unit = {}) {
     val state = stateDirectory()
     Files.createDirectories(state)
     Files.setPosixFilePermissions(state, PosixFilePermissions.fromString("rwx------"))
     FileChannel.open(state.resolve("owner.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
         val lock = channel.tryLock() ?: error("Client service already owns this queue")
         lock.use {
-            val queue = SqliteQueue(state.resolve("queue.sqlite").toString())
-            val captures = LocalCaptures(queue) { input ->
-                val now = OffsetDateTime.now()
-                CaptureDescription(id = UUID.randomUUID().toString(), comment = input.comment,
-                    capturedAt = now.toString(), localDate = now.toLocalDate().toString(), utcOffset = now.offset.id)
+            val queue = SqliteQueue(state.resolve("queue.sqlite").toString(), ::inputFingerprint, beforeCommit, configureStorage, beforeSchemaCommit)
+            val captures = LocalCaptures(queue, ::inputFingerprint) { input ->
+                UUID.fromString(input.captureId)
+                val now = OffsetDateTime.parse(input.capturedAt)
+                CaptureDescription(id = input.captureId, comment = input.comment,
+                    capturedAt = input.capturedAt, localDate = now.toLocalDate().toString(), utcOffset = now.offset.id)
             }
             val token = UUID.randomUUID().toString() + UUID.randomUUID().toString()
             val gate = Any()
@@ -59,6 +83,17 @@ fun runService() {
                         if (saved == null) call.respond(HttpStatusCode.NotFound, ServiceError("Submission not committed"))
                         else call.respond(saved)
                     }
+                    post("/v1/submissions/{requestId}/accounted") {
+                        try {
+                            val input = call.receive<AccountSubmission>()
+                            synchronized(gate) { queue.account(call.parameters["requestId"]!!, input.inputFingerprint) }
+                            afterAccount()
+                            call.respond(HttpStatusCode.OK, mapOf("status" to "accounted"))
+                        } catch (failure: SaveNotCommitted) {
+                            call.respond(HttpStatusCode.ServiceUnavailable, saveFailure(failure, true))
+                        } catch (_: CaptureConflict) { call.respond(HttpStatusCode.Conflict, ServiceError("Receipt fingerprint differs")) }
+                        catch (_: Exception) { call.respond(HttpStatusCode.ServiceUnavailable, ServiceError("Could not account for result")) }
+                    }
                     put("/v1/submissions/{requestId}") {
                         val requestId = call.parameters["requestId"]!!
                         val input = try { call.receive<SaveComment>() } catch (_: Exception) {
@@ -72,13 +107,19 @@ fun runService() {
                             val result = synchronized(gate) {
                                 captures.save(requestId, input)
                             }
+                            afterCommit()
                             call.respond(result)
+                        } catch (failure: SaveNotCommitted) {
+                            call.respond(HttpStatusCode.ServiceUnavailable, saveFailure(failure, true))
                         } catch (_: CaptureConflict) {
                             call.respond(HttpStatusCode.Conflict, ServiceError("Submission already committed with different content"))
+                        } catch (_: java.time.format.DateTimeParseException) {
+                            call.respond(HttpStatusCode.BadRequest, ServiceError("Invalid originating timestamp", "save_not_committed"))
                         } catch (_: IllegalArgumentException) {
                             call.respond(HttpStatusCode.BadRequest, ServiceError("Use version 1 and a nonempty comment"))
-                        } catch (_: Exception) {
-                            call.respond(HttpStatusCode.ServiceUnavailable, ServiceError("Could not commit locally; keep input and retry this submission"))
+                        } catch (failure: Exception) {
+                            observeFailure(failure)
+                            call.respond(HttpStatusCode.ServiceUnavailable, saveFailure(failure, false))
                         }
                     }
                 }

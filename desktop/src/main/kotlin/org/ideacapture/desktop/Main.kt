@@ -15,6 +15,8 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.time.Duration
+import java.time.OffsetDateTime
+import org.ideacapture.service.inputFingerprint
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -26,7 +28,9 @@ import org.ideacapture.*
 import org.ideacapture.service.runService
 import org.ideacapture.service.stateDirectory
 
-private class SaveNotStarted(cause: Exception) : Exception(cause)
+private class SaveNotStarted(val reason: String = "Cannot reach the client service. Start or restart it and retry.", cause: Exception? = null) : Exception(cause)
+private class SaveRejected(val reason: String) : Exception()
+private class SaveUncertain(val reason: String) : Exception()
 
 private class ServiceClient {
     private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()
@@ -44,17 +48,29 @@ private class ServiceClient {
         check(response.statusCode() == 200) { "Client service access failed" }
         return Json.decodeFromString(response.body())
     }
-    fun save(id: String, comment: String): QueuedCapture {
-        // Recover a prior durable result before resubmitting the identical command.
-        val recovered = try { request("GET", "/v1/submissions/$id") } catch (failure: Exception) { throw SaveNotStarted(failure) }
-        if (recovered.statusCode() == 200) return Json.decodeFromString(recovered.body())
-        check(recovered.statusCode() == 404) { "Cannot check local save outcome; retry with your input retained" }
-        val response = request("PUT", "/v1/submissions/$id", Json.encodeToString(SaveComment(comment = comment)))
-        check(response.statusCode() == 200) {
-            if (response.statusCode() == 400) "Enter a nonempty comment" else "Local save not confirmed; keep your input and retry"
+    fun save(id: String, input: SaveComment): SavedSubmission {
+        val recovered = try { request("GET", "/v1/submissions/$id") } catch (failure: Exception) { throw SaveNotStarted(cause = failure) }
+        val response = when (recovered.statusCode()) {
+            200 -> recovered
+            404 -> request("PUT", "/v1/submissions/$id", Json.encodeToString(input))
+            403 -> throw SaveNotStarted("Local service access was denied. Restart the client service to restore discovery and access, then retry.")
+            else -> throw SaveNotStarted("Cannot check the local save outcome. Restart the client service, then retry.")
         }
-        return Json.decodeFromString(response.body())
+        if (response.statusCode() != 200) {
+            val error = runCatching { Json.decodeFromString<ServiceError>(response.body()) }.getOrNull()
+            val reason = error?.error ?: "Local save could not be confirmed. Restore the client service, then Retry save."
+            if (error?.code == "save_not_committed" || response.statusCode() in listOf(400, 403)) throw SaveRejected(reason)
+            throw SaveUncertain(reason)
+        }
+        val saved = Json.decodeFromString<SavedSubmission>(response.body())
+        check(saved.requestId == id && saved.inputFingerprint == inputFingerprint(input)
+            && saved.captureId == input.captureId && saved.capturedAt == input.capturedAt) { "Local save identity differs" }
+        return saved
     }
+    fun account(saved: SavedSubmission) {
+        request("POST", "/v1/submissions/${saved.requestId}/accounted", Json.encodeToString(AccountSubmission(saved.inputFingerprint)))
+    }
+
 }
 
 fun main(args: Array<String>) {
@@ -65,6 +81,7 @@ fun main(args: Array<String>) {
         val captureEntry = "--capture" in args
         var form by remember { mutableStateOf(captureEntry) }
         var comment by remember { mutableStateOf("") }
+        var command by remember { mutableStateOf<SaveComment?>(null) }
         var submission by remember { mutableStateOf<String?>(null) }
         var submitting by remember { mutableStateOf(false) }
         var message by remember { mutableStateOf<String?>(null) }
@@ -101,15 +118,25 @@ fun main(args: Array<String>) {
                                         val id = submission ?: UUID.randomUUID().toString().also { submission = it }
                                         scope.launch {
                                             try {
-                                                withContext(Dispatchers.IO) { client.save(id, comment) }
+                                                val input = command ?: SaveComment(comment = comment, captureId = UUID.randomUUID().toString(),
+                                                    capturedAt = OffsetDateTime.now().toString()).also { command = it }
+                                                val saved = withContext(Dispatchers.IO) { client.save(id, input) }
+                                                // Account in memory first. ACK failure must never revive this save.
+                                                comment = ""; submission = null; command = null
+                                                scope.launch(Dispatchers.IO) { runCatching { client.account(saved) } }
                                                 message = "Saved on this device"
                                                 delay(900)
                                                 comment = ""; submission = null; message = null
                                                 if (captureEntry) exitApplication() else form = false
-                                            } catch (_: SaveNotStarted) {
+                                            } catch (failure: SaveNotStarted) {
                                                 // A recovery outage cannot erase the identity of an earlier ambiguous PUT.
-                                                if (!recovering) submission = null
-                                                error = "Cannot reach the client service. Your input is retained; start or restart the service and retry."
+                                                if (!recovering) { submission = null; command = null }
+                                                error = failure.reason + " Your input is retained."
+                                            } catch (failure: SaveRejected) {
+                                                submission = null; command = null
+                                                error = failure.reason + " Your input is retained and editable."
+                                            } catch (failure: SaveUncertain) {
+                                                error = "Save outcome is unknown. " + failure.reason + " Your input is retained; Retry save keeps this submission."
                                             } catch (_: Exception) {
                                                 error = "Save outcome is unknown. Your input is retained. Restore the client service and Retry save to recover this submission."
                                             }

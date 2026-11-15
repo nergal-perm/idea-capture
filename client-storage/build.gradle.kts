@@ -4,7 +4,7 @@ kotlin {
     androidTarget { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }; jvmToolchain(21)
     sourceSets.commonMain.dependencies {
         api(project(":client-core"))
-        implementation("androidx.sqlite:sqlite-bundled:2.6.1")
+        api("androidx.sqlite:sqlite-bundled:2.6.1")
     }
 }
 android { namespace = "org.ideacapture.storage"; compileSdk = 35
