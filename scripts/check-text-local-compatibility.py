@@ -32,6 +32,8 @@ with tempfile.TemporaryDirectory(prefix='idea-capture-text-compatibility-') as t
     def compatible_queue():
         result=request('/v1/queue')
         for entry in result[1]:
+            for key in ('uncertaintyToken','reason','resolution'):
+                if entry.get(key) is None: entry.pop(key,None)
             for key in ('source','category'):
                 if entry['capture'].get(key) is None: entry['capture'].pop(key,None)
         return result
