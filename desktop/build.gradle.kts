@@ -2,6 +2,7 @@ plugins { kotlin("jvm"); kotlin("plugin.compose"); id("org.jetbrains.compose") }
 kotlin { jvmToolchain(21); compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 dependencies {
     implementation(project(":client-service"))
+    implementation(project(":backend"))
     implementation(project(":contracts"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material)

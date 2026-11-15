@@ -1,9 +1,42 @@
 package org.ideacapture
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.*
 
 @Serializable
-data class SaveComment(val version: Int = 1, val comment: String, val captureId: String, val capturedAt: String)
+data class SaveComment(val version: Int = 1, val comment: String = "", val captureId: String, val capturedAt: String,
+    val source: SourceMaterial? = null, val category: String? = null)
+
+@Serializable
+data class ContextValue(val value: String, val provenance: String)
+@Serializable
+data class SourceContext(val title: ContextValue? = null, val url: ContextValue? = null, val application: ContextValue? = null, val filename: ContextValue? = null)
+@Serializable
+data class SourceMaterial(val text: String = "", val context: SourceContext? = null)
+
+/** Explicit v1 semantic encoding; absent additions retain existing v1 fingerprints. */
+private val canonicalJson = Json { encodeDefaults = true }
+fun canonicalInput(input: SaveComment): String = buildJsonObject {
+    put("version", input.version); put("comment", input.comment); put("captureId", input.captureId); put("capturedAt", input.capturedAt)
+    input.source?.let { put("source", canonicalJson.encodeToJsonElement(it)) }
+    input.category?.let { put("category", it) }
+}.toString()
+
+fun validateText(input: SaveComment) {
+    require(input.version == 1) { "Unsupported capture version" }
+    require(input.category == null || input.category in listOf("task", "event", "fact", "emotion", "idea", "question"))
+    val context = input.source?.context
+    val values = listOfNotNull(context?.title, context?.url, context?.application, context?.filename)
+    require(values.all { it.provenance in listOf("manual", "received") })
+    val hasSourceLink = context?.url?.value?.let { Regex("^[A-Za-z][A-Za-z0-9+.-]*:[^\\s]+$").matches(it.trim()) } == true
+    require(input.comment.isNotBlank() || input.source?.text?.isNotBlank() == true || hasSourceLink) { "Enter source material or a comment" }
+}
+
+@Serializable
+data class DeliveryStatus(val version: Int = 1, val captureId: String, val fingerprint: String, val state: String)
+
+fun CaptureDescription.command() = SaveComment(version, comment, id, capturedAt, source, category)
 
 @Serializable
 data class SavedSubmission(val requestId: String, val inputFingerprint: String, val captureId: String,
@@ -16,10 +49,12 @@ data class AccountSubmission(val inputFingerprint: String)
 data class CaptureDescription(
     val version: Int = 1,
     val id: String,
-    val comment: String,
+    val comment: String = "",
     val capturedAt: String,
     val localDate: String,
     val utcOffset: String,
+    val source: SourceMaterial? = null,
+    val category: String? = null,
 )
 
 @Serializable
@@ -35,3 +70,5 @@ data class ServiceDiscovery(val version: Int = 1, val port: Int, val token: Stri
 
 @Serializable
 data class ServiceError(val error: String, val code: String = "request_failed", val cause: String = "service_unavailable")
+
+class CaptureConflict : Exception("Capture already has different immutable content")

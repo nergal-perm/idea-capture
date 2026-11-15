@@ -15,6 +15,7 @@ launcher = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path("client-se
 with tempfile.TemporaryDirectory(prefix="idea-capture-local-save-") as tmp:
     state = Path(tmp)
     env = dict(os.environ, IDEA_CAPTURE_STATE_DIR=tmp, TZ="Pacific/Kiritimati")
+    env.pop("IDEA_CAPTURE_BACKEND_URL", None)  # Local-only fixture must never deliver to an inherited endpoint.
     process = None
     candidates = {}
     def start():

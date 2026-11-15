@@ -45,7 +45,7 @@ class SqliteQueue(path: String, private val fingerprint: (SaveComment) -> String
         }
     }
     private fun receipt(requestId: String, d: CaptureDescription) = SavedSubmission(requestId,
-        fingerprint(SaveComment(d.version, d.comment, d.id, d.capturedAt)), d.id, d.capturedAt, d.localDate, d.utcOffset)
+        fingerprint(d.command()), d.id, d.capturedAt, d.localDate, d.utcOffset)
     private fun storeReceipt(r: SavedSubmission) {
         db.prepare("INSERT INTO submissions VALUES (?, ?)").use {
             it.bindText(1, r.requestId); it.bindText(2, Json.encodeToString(r)); it.step()
@@ -84,5 +84,18 @@ class SqliteQueue(path: String, private val fingerprint: (SaveComment) -> String
         db.prepare("SELECT description_json, state, attempts, next_attempt_at FROM captures ORDER BY rowid").use {
             buildList { while (it.step()) add(QueuedCapture(Json.decodeFromString(it.getText(0)), it.getText(1), it.getLong(2), it.getText(3))) }
         }
+    override fun confirmed(id: String, fingerprint: String) {
+        transaction {
+            val match = pending().firstOrNull { it.capture.id == id } ?: return@transaction
+            if (this.fingerprint(match.capture.command()) != fingerprint) throw CaptureConflict()
+            db.prepare("DELETE FROM submissions WHERE request_id IN (SELECT request_id FROM captures WHERE capture_id=?)").use {
+                it.bindText(1, id); it.step()
+            }
+            db.prepare("DELETE FROM captures WHERE capture_id=?").use { it.bindText(1, id); it.step() }
+        }
+    }
+    override fun deliveryState(id: String, state: String) {
+        db.prepare("UPDATE captures SET state=? WHERE capture_id=?").use { it.bindText(1, state); it.bindText(2, id); it.step() }
+    }
     override fun close() = db.close()
 }
