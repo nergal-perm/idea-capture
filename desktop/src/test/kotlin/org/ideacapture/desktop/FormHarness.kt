@@ -37,6 +37,25 @@ class FormHarness {
         }
         save()
     }
+    @Test fun zoteroReaderSourceTravelsThroughTheActualForm() {
+        val source = kotlinx.serialization.json.Json.decodeFromString<SourceMaterial>(System.`in`.readBytes().toString(Charsets.UTF_8))
+        val pdf = System.getenv("TEST_ZOTERO_KIND") == "pdf"
+        val expected = if (pdf) "Привет Ω 😀\nLine two — café" else "  Привет Ω 😀\nLine two — café\n  "
+        check(source.text == expected) { "Actual reader selection differs from the independent literal fixture" }
+        ui.setContent { CaptureApp(true, source, onExit = { exited = true }) }
+        field("Source material").assertTextContains(expected)
+        if (pdf) {
+            field("Title").performScrollTo().assertTextContains("Synthetic bibliographic title Ω")
+            enter("Your own comment", "  Original Zotero thought Ω\n  ")
+            category("question")
+        } else {
+            ui.onNodeWithText("Title missing — optionally add it").performScrollTo().assertExists()
+            ui.onNodeWithText("Link missing — optionally add it").performScrollTo().assertExists()
+            enter("Title", "Author completed snapshot title")
+            enter("Link", "https://example.invalid/manual-snapshot")
+        }
+        save()
+    }
     @Test fun commentOnlyCaptureTravelsThroughTheActualForm() {
         ui.setContent { CaptureApp(true, onExit = { exited = true }) }
         enter("Your own comment", "  Моя мысль Ω 😀\n\nnext line\n  ")
