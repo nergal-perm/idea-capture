@@ -26,6 +26,8 @@ import org.ideacapture.ui.*
 import org.ideacapture.service.runService
 import org.ideacapture.service.stateDirectory
 
+private class QueueDecisionFailure(val reason: String) : Exception()
+
 private class SaveNotStarted(val reason: String = "Cannot reach the client service. Start or restart it and retry.", cause: Exception? = null) : Exception(cause)
 private class SaveRejected(val reason: String) : Exception()
 private class SaveUncertain(val reason: String) : Exception()
@@ -64,6 +66,12 @@ private class ServiceClient {
         check(saved.requestId == id && saved.inputFingerprint == inputFingerprint(input)
             && saved.captureId == input.captureId && saved.capturedAt == input.capturedAt) { "Local save identity differs" }
         return saved
+    }
+    fun resolve(item: QueuedCapture, action: String) {
+        val decision = ResolveUncertainty(inputFingerprint(item.capture.command()), requireNotNull(item.uncertaintyToken), action)
+        val response = request("POST", "/v1/captures/${item.capture.id}/resolution", Json.encodeToString(decision))
+        if (response.statusCode() != 200) throw QueueDecisionFailure(runCatching { Json.decodeFromString<ServiceError>(response.body()).error }
+            .getOrDefault("Decision could not be saved. The complete capture is retained; repeat the same action after restoring the client service."))
     }
     fun account(saved: SavedSubmission) {
         request("POST", "/v1/submissions/${saved.requestId}/accounted", Json.encodeToString(AccountSubmission(saved.inputFingerprint)))
@@ -105,11 +113,14 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
     var error by remember { mutableStateOf<String?>(null) }
     var queue by remember { mutableStateOf<List<QueuedCapture>>(emptyList()) }
     var queueError by remember { mutableStateOf<String?>(null) }
+    var resolutionError by remember { mutableStateOf<String?>(null) }
+    var resolvingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     LaunchedEffect(form) {
         while (!form) {
             try {
                 queue = withContext(Dispatchers.IO) { client.queue() }
                 queueError = null
+                if (queue.isEmpty()) resolutionError = null
             } catch (_: Exception) { queueError = "Cannot reach the client service. Start or restart it; saved captures remain on this device." }
             delay(2000)
         }
@@ -155,7 +166,19 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
                         }
                     }, onDismiss = { if (captureEntry) onExit() else form = false })
             } else {
-                QueueScreen(queue, queueError, onNewCapture = { form = true; error = null })
+                QueueScreen(queue, queueError ?: resolutionError, onNewCapture = { form = true; error = null },
+                    resolvingIds = resolvingIds, onResolve = { item, action ->
+                        resolutionError = null
+                        resolvingIds = resolvingIds + item.capture.id
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { client.resolve(item, action) }
+                                queue = withContext(Dispatchers.IO) { client.queue() }
+                            } catch (failure: QueueDecisionFailure) { resolutionError = failure.reason }
+                            catch (_: Exception) { resolutionError = "Decision could not be confirmed. The complete capture is retained; restore the client service and repeat the same action." }
+                            finally { resolvingIds = resolvingIds - item.capture.id }
+                        }
+                    })
             }
         }
     }
