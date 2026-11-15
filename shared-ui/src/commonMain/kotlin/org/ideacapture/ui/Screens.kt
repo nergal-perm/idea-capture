@@ -92,7 +92,7 @@ fun QueueScreen(queue: List<QueuedCapture>, error: String?, onNewCapture: () -> 
                         Text("${capture.capturedAt} · $composition · ${capture.category ?: "No category"} · $stateLabel", style = MaterialTheme.typography.caption)
                         item.reason?.let { Text(it) }
                         if(item.state != "uncertain" || item.resolution != null || item.errorCode != null) {
-                            Text(if((item.errorCode ?: item.state) in setOf("unsupported_version", "identity_conflict", "invalid_capture", "resolution_conflict", "access_denied", "invalid_response", "backend_configuration")) "Waiting for repair and Retry" else "Next check: ${item.nextAttemptAt}", style = MaterialTheme.typography.caption)
+                            Text(if(item.requiresDeliveryRepair()) "Waiting for repair and Retry" else "Next check: ${item.nextAttemptAt}", style = MaterialTheme.typography.caption)
                             OutlinedButton(enabled = capture.id !in resolvingIds, onClick = { onRetry(item) }) { Text(if(item.resolution != null) "Retry saved decision" else "Retry") }
                         }
                         if (item.state == "uncertain") {

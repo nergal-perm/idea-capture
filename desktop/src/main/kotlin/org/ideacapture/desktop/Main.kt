@@ -51,7 +51,7 @@ private class ServiceClient {
         check(response.statusCode() == 200) { "Client service access failed" }
         return Json.decodeFromString(response.body())
     }
-    fun save(id: String, input: SaveComment): SavedSubmission {
+    fun save(id: String, input: SaveCapture): SavedSubmission {
         val recovered = try { request("GET", "/v1/submissions/$id") } catch (failure: Exception) { throw SaveNotStarted(cause = failure) }
         val response = when (recovered.statusCode()) {
             200 -> recovered
@@ -142,7 +142,7 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
     var source by remember { mutableStateOf(initialSource) }
     var category by remember { mutableStateOf<String?>(null) }
     var comment by remember { mutableStateOf("") }
-    var command by remember { mutableStateOf<SaveComment?>(null) }
+    var command by remember { mutableStateOf<SaveCapture?>(null) }
     var submission by remember { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -187,14 +187,14 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
                     onCategory = { if (submission == null) category = it }, onSave = save@ {
                         if (submitting || message != null) return@save
 
-                        if (runCatching { validateText(SaveComment(comment = comment, source = source, category = category, captureId = "", capturedAt = "")) }.isFailure) { error = "Enter source material, a valid source link or a comment" }
+                        if (runCatching { validateText(SaveCapture(comment = comment, source = source, category = category, captureId = "", capturedAt = "")) }.isFailure) { error = "Enter source material, a valid source link or a comment" }
                         else {
                             submitting = true; error = null
                             val recovering = submission != null
                             val id = submission ?: UUID.randomUUID().toString().also { submission = it }
                             scope.launch {
                                 try {
-                                    val input = command ?: SaveComment(comment = comment, captureId = UUID.randomUUID().toString(),
+                                    val input = command ?: SaveCapture(comment = comment, captureId = UUID.randomUUID().toString(),
                                         capturedAt = OffsetDateTime.now().toString(), source = source.takeUnless { it.text.isEmpty() && it.context == null }, category = category).also { command = it }
                                     val saved = withContext(Dispatchers.IO) { client.save(id, input) }
                                     // Account in memory first. ACK failure must never revive this save.

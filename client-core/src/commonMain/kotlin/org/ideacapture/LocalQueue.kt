@@ -17,9 +17,9 @@ interface LocalQueue {
 class SaveNotCommitted(cause: Throwable) : Exception("Local save was not committed", cause)
 
 /** Executable common intake rules; adapters validate prospective identity/time. */
-class LocalCaptures(private val queue: LocalQueue, private val fingerprint: (SaveComment) -> String,
-    private val describe: (SaveComment) -> CaptureDescription) {
-    fun save(requestId: String, input: SaveComment): SavedSubmission {
+class LocalCaptures(private val queue: LocalQueue, private val fingerprint: (SaveCapture) -> String,
+    private val describe: (SaveCapture) -> CaptureDescription) {
+    fun save(requestId: String, input: SaveCapture): SavedSubmission {
         validateText(input)
         val description = describe(input)
         queue.submission(requestId)?.let {
@@ -43,14 +43,13 @@ interface DeliveryClock {
     fun after(seconds: Long): String
     fun isDue(at: String): Boolean
 }
-val deliveryInterventions = setOf("unsupported_version", "identity_conflict", "invalid_capture", "resolution_conflict", "access_denied", "invalid_response", "backend_configuration")
 
 class DeliveryOrchestrator(private val queue: LocalQueue, private val backend: CaptureBackend,
-    private val fingerprint: (SaveComment) -> String, private val clock: DeliveryClock,
+    private val fingerprint: (SaveCapture) -> String, private val clock: DeliveryClock,
     private val local: (() -> Unit) -> Unit = { it() }) {
     private fun delay(attempts: Long): Long = (1L shl attempts.coerceIn(0, 9).toInt()).coerceAtMost(300)
     fun due(): List<QueuedCapture> = queue.pending().filter {
-        (it.errorCode ?: it.state) !in deliveryInterventions && clock.isDue(it.nextAttemptAt)
+        !it.requiresDeliveryRepair() && clock.isDue(it.nextAttemptAt)
     }
     fun deliver(item: QueuedCapture) {
         val capture = item.capture
