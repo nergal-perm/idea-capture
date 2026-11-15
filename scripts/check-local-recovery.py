@@ -36,7 +36,9 @@ class Service:
         command = [str(args.previous_launcher if previous else launcher), '--service']
         if phase:
             command = [str(java), '-cp', classpath, 'org.ideacapture.service.FaultServiceKt', phase, str(self.marker)]
-        self.process = subprocess.Popen(command, env=dict(os.environ, IDEA_CAPTURE_STATE_DIR=str(self.state)),
+        env = dict(os.environ, IDEA_CAPTURE_STATE_DIR=str(self.state))
+        env.pop("IDEA_CAPTURE_BACKEND_URL", None)  # Includes native/ENOSPC users of this fixture.
+        self.process = subprocess.Popen(command, env=env,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         if ready:
             for _ in range(200):
@@ -200,6 +202,7 @@ def run():
             try:
                 s.start(previous=True)
                 status, old = s.call('PUT', path, {'version': 1, 'comment': text}); assert status == 200
+                old['capture'].update(source=None, category=None)  # Added optional fields are semantically absent.
                 s.stop()
                 s.start('schema', ready=False); s.checkpoint(); s.stop(kill=True)
                 s.start()

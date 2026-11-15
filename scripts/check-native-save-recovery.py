@@ -20,6 +20,8 @@ if subprocess.run(['pgrep', '-x', 'hyprlock'], stdout=subprocess.DEVNULL).return
 launcher = m.root / 'desktop/build/compose/binaries/main/app/IdeaCapture/bin/IdeaCapture'
 java = Path(os.environ['JAVA_HOME']) / 'bin/java'
 
+local_env = dict(os.environ)
+local_env.pop('IDEA_CAPTURE_BACKEND_URL', None)
 with tempfile.TemporaryDirectory(prefix='idea-capture-native-recovery-') as tmp:
     state = Path(tmp); service = m.Service(state); ui = None
     keys = state / 'NativeKeys.java'
@@ -63,7 +65,7 @@ public class NativeKeys { public static void main(String[] a) throws Exception {
         subprocess.run(['grim','-g',f'{x},{y} {width}x{height}', str(state/(name+'.png'))], check=True)
     try:
         service.start(); service.stop(); (state/'queue.sqlite').chmod(0o400); service.start()
-        ui = subprocess.Popen([str(launcher),'--capture'], env=dict(os.environ,IDEA_CAPTURE_STATE_DIR=tmp),
+        ui = subprocess.Popen([str(launcher),'--capture'], env=dict(local_env,IDEA_CAPTURE_STATE_DIR=tmp),
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         window(); replace('permission original'); save(); screenshot('permission-failed')
         replace('permission edited'); screenshot('permission-edited')
@@ -74,7 +76,7 @@ public class NativeKeys { public static void main(String[] a) throws Exception {
         print('PASS A04: native actual readonly SQLite failure retains editable input; repaired Save preserves exact author edit')
         if os.environ.get('IDEA_CAPTURE_NATIVE_ONLY_PERMISSION') == '1': sys.exit(0)
         service.stop(); (state/'service.json').unlink()
-        ui = subprocess.Popen([str(launcher),'--capture'], env=dict(os.environ,IDEA_CAPTURE_STATE_DIR=tmp),
+        ui = subprocess.Popen([str(launcher),'--capture'], env=dict(local_env,IDEA_CAPTURE_STATE_DIR=tmp),
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         window(); replace('discovery retained'); save(); screenshot('missing-discovery')
         # Editing after a definite no-PUT discovery failure must work.
@@ -104,7 +106,7 @@ public class NativeKeys { public static void main(String[] a) throws Exception {
         assert service.queue()==original
         print('PASS A04/A06: native discovery/access failures editable; actual postcommit death keeps immutable command through recovery outage; Retry recovers exactly one capture; lost accounting ACK never revives draft')
         # Actual UI exit/reopen does not change service ownership or identity.
-        ui = subprocess.Popen([str(launcher)], env=dict(os.environ,IDEA_CAPTURE_STATE_DIR=tmp),
+        ui = subprocess.Popen([str(launcher)], env=dict(local_env,IDEA_CAPTURE_STATE_DIR=tmp),
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         window(); time.sleep(.5); screenshot('reopened-queue')
         assert service.queue()==original and service.process.poll() is None

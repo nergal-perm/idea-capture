@@ -95,7 +95,7 @@ have moved into [apps/omarchy](apps/omarchy/README.md). It retains its current
 behavior: text input, an optional category, and direct Inbox writes with
 background title generation. The plugin's shared backend integration, voice input and other clients remain future work.
 
-A separate [Kotlin local-save development slice](docs/development/local-save.md) now supplies a Compose comment form, a headless loopback service, a durable shared SQLite queue and an application-owned runtime. It does not deliver captures to the Inbox yet and does not replace the installed plugin. The selected common contracts/core/storage graph compiles for Android; that build is not an Android client.
+A separate [Kotlin local-save development slice](docs/development/local-save.md) now supplies a Compose comment form, a headless loopback service, a durable shared SQLite queue and an application-owned runtime. Its separate backend now publishes text captures through verified HTTPS into a configured Inbox and silently removes confirmed captures; see the [text delivery protocol and development checks](docs/development/text-delivery.md). It does not replace the installed plugin. The selected common contracts/core/storage graph compiles for Android; that build is not an Android client.
 
 See the [plugin README](apps/omarchy/README.md) for installation and validation.
 

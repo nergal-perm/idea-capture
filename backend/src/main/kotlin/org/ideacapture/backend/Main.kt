@@ -1,0 +1,223 @@
+package org.ideacapture.backend
+
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
+import io.ktor.http.*
+import io.ktor.serialization.kotlinx.json.*
+import io.ktor.server.application.*
+import io.ktor.server.cio.*
+import io.ktor.server.engine.*
+import io.ktor.server.plugins.contentnegotiation.*
+import io.ktor.server.request.*
+import io.ktor.server.response.*
+import io.ktor.server.routing.*
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.*
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.ideacapture.*
+
+fun fingerprint(input: SaveComment): String = digest(canonicalInput(input).toByteArray(Charsets.UTF_8))
+private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+/** Inert production checkpoint port; deterministic faults live in test launchers only. */
+fun main() = runBackend()
+fun runBackend(checkpoint: (String) -> Unit = {}, configureStorage: (SQLiteConnection) -> Unit = {}) {
+    val state = Path.of(requireNotNull(System.getenv("IDEA_CAPTURE_BACKEND_STATE_DIR")))
+    val vault = Path.of(requireNotNull(System.getenv("IDEA_CAPTURE_VAULT"))).toRealPath()
+    val inbox = Path.of(requireNotNull(System.getenv("IDEA_CAPTURE_INBOX"))).toRealPath()
+    require(inbox.startsWith(vault) && inbox != vault) { "Inbox must be inside the configured vault" }
+    require(Files.isDirectory(inbox, LinkOption.NOFOLLOW_LINKS)) { "Inbox must exist" }
+    Files.createDirectories(state)
+    Files.setPosixFilePermissions(state, PosixFilePermissions.fromString("rwx------"))
+    FileChannel.open(state.resolve("owner.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+        (channel.tryLock() ?: error("Backend already owns this store")).use {
+            BackendStore(state.resolve("backend.sqlite"), vault, inbox, checkpoint, configureStorage).use { store ->
+                val worker = Executors.newSingleThreadScheduledExecutor()
+                worker.scheduleWithFixedDelay({ runCatching { store.process() } }, 0, 1, TimeUnit.SECONDS)
+                val server = embeddedServer(CIO, host = "127.0.0.1", port = System.getenv("IDEA_CAPTURE_BACKEND_PORT")?.toInt() ?: 18080) {
+                    install(ContentNegotiation) { json() }
+                    routing {
+                        get("/v1/captures/{id}") {
+                            val status = store.status(call.parameters["id"]!!)
+                            if (status == null) call.respond(HttpStatusCode.NotFound, ServiceError("Unknown capture", "not_found"))
+                            else call.respond(status)
+                        }
+                        put("/v1/captures/{id}") {
+                            try {
+                                val text = call.receiveText()
+                                val capture = Json.decodeFromString<CaptureDescription>(text)
+                                validateText(capture.command())
+                                UUID.fromString(capture.id)
+                                require(capture.id == call.parameters["id"])
+                                val time = OffsetDateTime.parse(capture.capturedAt)
+                                require(time.toLocalDate().toString() == capture.localDate && time.offset.id == capture.utcOffset)
+                                val result = store.accept(capture)
+                                checkpoint("intake_committed")
+                                call.respond(if (result.state == "delivered") HttpStatusCode.OK else HttpStatusCode.Accepted, result)
+                            } catch (_: CaptureConflict) { call.respond(HttpStatusCode.Conflict, ServiceError("Capture has different immutable content", "identity_conflict")) }
+                            catch (_: IllegalArgumentException) { call.respond(HttpStatusCode.BadRequest, ServiceError("Invalid or unsupported capture description", "invalid_capture")) }
+                            catch (_: Exception) { call.respond(HttpStatusCode.ServiceUnavailable, ServiceError("Backend storage unavailable", "storage_unavailable")) }
+                        }
+                    }
+                }
+                val stopped = java.util.concurrent.CountDownLatch(1)
+                val hook = Thread { server.stop(500, 1500); worker.shutdownNow(); stopped.countDown() }
+                Runtime.getRuntime().addShutdownHook(hook)
+                try { server.start(wait = false); stopped.await() }
+                finally { worker.shutdownNow(); worker.awaitTermination(10, TimeUnit.SECONDS); server.stop(500, 1500); runCatching { Runtime.getRuntime().removeShutdownHook(hook) } }
+            }
+        }
+    }
+}
+
+private class BackendStore(path: Path, private val vault: Path, private val inbox: Path, private val checkpoint: (String) -> Unit, configureStorage: (SQLiteConnection) -> Unit) : AutoCloseable {
+    private val db: SQLiteConnection = BundledSQLiteDriver().open(path.toString())
+    private val gate = Any()
+    init {
+        db.execSQL("PRAGMA journal_mode=WAL"); db.execSQL("PRAGMA synchronous=FULL")
+        val version = db.prepare("PRAGMA user_version").use { it.step(); it.getLong(0) }
+        check(version <= 1) { "Unsupported backend schema" }
+        if (version == 0L) tx {
+            db.execSQL("CREATE TABLE captures (id TEXT PRIMARY KEY NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL, description TEXT, attempt TEXT, destination TEXT, digest TEXT)")
+            db.execSQL("PRAGMA user_version=1")
+        }
+        // Missing paths prove nothing, including a crash immediately before link().
+        tx { db.execSQL("UPDATE captures SET state='uncertain' WHERE state='publishing'") }
+        cleanup()
+        configureStorage(db)
+    }
+    private fun <T> tx(block: () -> T): T {
+        db.execSQL("BEGIN IMMEDIATE")
+        try { val result = block(); db.execSQL("COMMIT"); return result }
+        catch (failure: Throwable) { runCatching { db.execSQL("ROLLBACK") }; throw failure }
+    }
+    fun status(id: String): DeliveryStatus? = synchronized(gate) {
+        db.prepare("SELECT fingerprint,state FROM captures WHERE id=?").use {
+            it.bindText(1, id)
+            if (it.step()) DeliveryStatus(captureId=id, fingerprint=it.getText(0), state=it.getText(1)) else null
+        }
+    }
+    fun accept(capture: CaptureDescription): DeliveryStatus = synchronized(gate) {
+        val hash = fingerprint(capture.command())
+        status(capture.id)?.let { if (it.fingerprint != hash) throw CaptureConflict(); return@synchronized it }
+        tx {
+            db.prepare("INSERT INTO captures(id,fingerprint,state,description) VALUES(?,?,'accepted',?)").use {
+                it.bindText(1,capture.id); it.bindText(2,hash); it.bindText(3,Json.encodeToString(capture)); it.step()
+            }
+        }
+        DeliveryStatus(captureId=capture.id, fingerprint=hash, state="accepted")
+    }
+    fun process() {
+        val pending = synchronized(gate) {
+            db.prepare("SELECT description FROM captures WHERE state='accepted' ORDER BY rowid").use {
+                buildList { while(it.step()) add(Json.decodeFromString<CaptureDescription>(it.getText(0))) }
+            }
+        }
+        for (capture in pending) runCatching { publish(capture) }
+        synchronized(gate) { cleanup() }
+    }
+    private fun directorySync() = FileChannel.open(inbox, StandardOpenOption.READ).use { it.force(true) }
+    private fun allocate(): String {
+        val format = DateTimeFormatter.ofPattern("yyyyMMddHHmm")
+        val used = mutableSetOf<String>()
+        Files.walk(vault).use { files ->
+            for (path in files.filter { it.fileName.toString().endsWith(".md") }.toList()) {
+                Regex("^(\\d{12})(?: |-)").find(path.fileName.toString())?.let { used.add(it.groupValues[1]) }
+                if (!Files.isSymbolicLink(path) && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+                    Files.newBufferedReader(path).use { reader ->
+                        repeat(30) { reader.readLine()?.let { line -> Regex("^id: [\"']?(\\d{12})[\"']?$").find(line)?.let { used.add(it.groupValues[1]) } } }
+                    }
+                }
+            }
+        }
+        var candidate = LocalDateTime.now().withSecond(0).withNano(0)
+        while (candidate.format(format) in used) candidate = candidate.plusMinutes(1)
+        return candidate.format(format)
+    }
+    private fun render(c: CaptureDescription, noteId: String, attempt: String): ByteArray {
+        fun quoted(s: String) = Json.encodeToString(s)
+        val note = buildString {
+            append("---\nid: ").append(quoted(noteId)).append("\ntype: inbox_note\nprocessingStatus: unprocessed\n")
+            append("captureId: ").append(quoted(c.id)).append("\ncaptureAttempt: ").append(quoted(attempt))
+            append("\ncapturedAt: ").append(quoted(c.capturedAt)).append("\ncapturedOn: ").append(quoted(c.localDate)).append("\nutcOffset: ").append(quoted(c.utcOffset)).append('\n')
+            c.category?.let { append("category: ").append(quoted(it)).append('\n') }
+            append("---\n")
+            c.source?.let { source ->
+                append("\n## Source material\n\n").append(source.text)
+                source.context?.let { context ->
+                    append("\n\n## Source context\n")
+                    for ((label, value) in listOf("Title" to context.title,"URL" to context.url,"Application" to context.application,"Filename" to context.filename)) value?.let {
+                        append("\n### ").append(label).append(" (").append(it.provenance).append(")\n\n").append(it.value).append('\n')
+                    }
+                }
+            }
+            if (c.comment.isNotEmpty()) append("\n\n## Comment\n\n").append(c.comment)
+        }
+        return note.toByteArray(Charsets.UTF_8)
+    }
+    private fun publish(c: CaptureDescription) {
+        val attempt = UUID.randomUUID().toString()
+        val noteId = allocate()
+        val destination = inbox.resolve("$noteId Capture.md")
+        val staging = inbox.resolve(".idea-capture-${c.id}-$attempt.tmp")
+        val bytes = render(c,noteId,attempt)
+        var crossed = false
+        try {
+            FileChannel.open(staging, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use {
+                val buffer = ByteBuffer.wrap(bytes); while(buffer.hasRemaining()) it.write(buffer); it.force(true)
+            }
+            directorySync()
+            checkpoint("prepared")
+            synchronized(gate) {
+                tx {
+                    db.prepare("UPDATE captures SET state='publishing',attempt=?,destination=?,digest=? WHERE id=? AND state='accepted'").use {
+                        it.bindText(1,attempt); it.bindText(2,destination.fileName.toString()); it.bindText(3,digest(bytes)); it.bindText(4,c.id); it.step()
+                    }
+                }
+            }
+            crossed = true
+            checkpoint("publishing_committed")
+            try { Files.createLink(destination, staging) }
+            catch (collision: FileAlreadyExistsException) {
+                synchronized(gate) { tx { db.prepare("UPDATE captures SET state='accepted',attempt=NULL,destination=NULL,digest=NULL WHERE id=?").use { it.bindText(1,c.id); it.step() } } }
+                crossed = false
+                return
+            }
+            checkpoint("published")
+            directorySync()
+            checkpoint("publication_synced")
+            synchronized(gate) {
+                tx { db.prepare("UPDATE captures SET state='delivered',description=NULL,attempt=NULL,destination=NULL,digest=NULL WHERE id=?").use { it.bindText(1,c.id); it.step() } }
+            }
+            checkpoint("receipt_committed")
+        } catch (failure: Exception) {
+            if (crossed) synchronized(gate) {
+                runCatching { tx { db.prepare("UPDATE captures SET state='uncertain' WHERE id=? AND state='publishing'").use { it.bindText(1,c.id); it.step() } } }
+            }
+            throw failure
+        } finally {
+            if (!crossed || status(c.id)?.state == "delivered") runCatching { Files.deleteIfExists(staging); directorySync() }
+        }
+    }
+    private fun cleanup() {
+        Files.newDirectoryStream(inbox, ".idea-capture-*.tmp").use { files ->
+            for (path in files) {
+                val match = Regex("^\\.idea-capture-([a-f0-9-]{36})-([a-f0-9-]{36})\\.tmp$").matchEntire(path.fileName.toString()) ?: continue
+                val state = status(match.groupValues[1])?.state
+                if (state == "delivered" || state == "accepted") runCatching { Files.deleteIfExists(path); directorySync() }
+            }
+        }
+    }
+    override fun close() = db.close()
+}

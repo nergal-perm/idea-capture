@@ -32,7 +32,7 @@ fun stateDirectory(): Path = System.getenv("IDEA_CAPTURE_STATE_DIR")?.let(Path::
 fun main() = runService()
 
 fun inputFingerprint(input: SaveComment): String = MessageDigest.getInstance("SHA-256")
-    .digest(Json { encodeDefaults = true }.encodeToString(input).toByteArray(Charsets.UTF_8))
+    .digest(canonicalInput(input).toByteArray(Charsets.UTF_8))
     .joinToString("") { "%02x".format(it) }
 
 private fun saveFailure(failure: Throwable, knownNotCommitted: Boolean): ServiceError {
@@ -63,11 +63,17 @@ fun runService(beforeCommit: () -> Unit = {}, afterCommit: () -> Unit = {},
                 UUID.fromString(input.captureId)
                 val now = OffsetDateTime.parse(input.capturedAt)
                 CaptureDescription(id = input.captureId, comment = input.comment,
-                    capturedAt = input.capturedAt, localDate = now.toLocalDate().toString(), utcOffset = now.offset.id)
+                    capturedAt = input.capturedAt, localDate = now.toLocalDate().toString(), utcOffset = now.offset.id, source = input.source, category = input.category)
             }
             val token = UUID.randomUUID().toString() + UUID.randomUUID().toString()
             val gate = Any()
             val stopped = CountDownLatch(1)
+            val delivery = System.getenv("IDEA_CAPTURE_BACKEND_URL")?.let { url ->
+                val orchestrator = DeliveryOrchestrator(queue, HttpsBackend(url), ::inputFingerprint)
+                java.util.concurrent.Executors.newSingleThreadScheduledExecutor().also { executor ->
+                    executor.scheduleWithFixedDelay({ synchronized(gate) { runCatching { orchestrator.scan() } } }, 0, 1, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            }
             val server = embeddedServer(CIO, host = "127.0.0.1", port = 0) {
                 install(ContentNegotiation) { json() }
                 intercept(ApplicationCallPipeline.Call) {
@@ -134,7 +140,7 @@ fun runService(beforeCommit: () -> Unit = {}, afterCommit: () -> Unit = {},
                 val hook = Thread { server.stop(500, 1500); stopped.countDown() }
                 Runtime.getRuntime().addShutdownHook(hook)
                 try { stopped.await() } finally { runCatching { Runtime.getRuntime().removeShutdownHook(hook) } }
-            } finally { server.stop(500, 1500); queue.close() }
+            } finally { delivery?.shutdownNow(); server.stop(500, 1500); synchronized(gate) { queue.close() } }
         }
     }
 }

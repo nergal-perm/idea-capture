@@ -74,6 +74,7 @@ private class ServiceClient {
 }
 
 fun main(args: Array<String>) {
+    if ("--backend" in args) { org.ideacapture.backend.runBackend(); return }
     if ("--service" in args) { runService(); return }
     application {
         val client = remember { ServiceClient() }
