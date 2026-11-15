@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "eugene.daily-capture",
-  "name": "Inbox Capture",
-  "version": "0.4.0",
+  "name": "Idea Capture",
+  "version": "1.0.0",
   "author": "Idea Capture contributors",
-  "description": "Save a raw Inbox note immediately, then optionally generate its short filename in the background.",
+  "description": "Open the installed Compose capture form; all saving and delivery uses the shared backend.",
   "kinds": [
     "overlay"
   ],

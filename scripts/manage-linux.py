@@ -6,6 +6,8 @@ import fcntl
 import hashlib
 import json
 import os
+import re
+import stat
 from pathlib import Path
 import shutil
 import subprocess
@@ -73,7 +75,7 @@ def replacement_guard():
         yield
 
 def manifest(directory):
-    return [{'path':str(p.relative_to(directory)), 'sha256':hashlib.sha256(p.read_bytes()).hexdigest(), 'executable':bool(p.stat().st_mode & 0o111)} for p in sorted(directory.rglob('*')) if p.is_file() and p.name != 'manifest.json']
+    return [{'path':str(p.relative_to(directory)), 'sha256':hashlib.sha256(p.read_bytes()).hexdigest(), 'executable':bool(p.stat().st_mode & 0o111)} for p in sorted(directory.rglob('*')) if p.is_file() and p != directory/'manifest.json']
 
 def verify(package):
     expected = json.loads((package/'manifest.json').read_text())
@@ -145,11 +147,35 @@ def configure(args):
     units(config)
     print('Configured; restart services to apply. Existing queues and receipts retained.')
 
+def direct_origin(env):
+    """Best-effort native return metadata; never inspect source text or clipboard."""
+    try:
+        result = subprocess.run(['hyprctl', 'activewindow', '-j'], capture_output=True, timeout=1, check=True)
+        window = json.loads(result.stdout)
+        if not isinstance(window, dict): return []
+        address, pid = window.get('address'), window.get('pid')
+        if not isinstance(address, str) or not re.fullmatch(r'0x[0-9a-fA-F]{1,16}', address): return []
+        if type(pid) is not int or not 0 < pid <= 2147483647: return []
+        directory = Path(env.get('IDEA_CAPTURE_STATE_DIR', STATE))/'ui'
+        owner = directory/'process.pid'
+        try:
+            # Only application-owned private metadata may identify the queue UI.
+            d, p = directory.lstat(), owner.lstat()
+            if stat.S_ISDIR(d.st_mode) and stat.S_IMODE(d.st_mode) == 0o700 and d.st_uid == os.getuid() and stat.S_ISREG(p.st_mode) and stat.S_IMODE(p.st_mode) == 0o600 and p.st_uid == os.getuid():
+                with owner.open('rb') as stream:
+                    if stream.read(12).strip() == str(pid).encode(): return []
+        except OSError: pass
+        return ['--return-window', address, '--return-pid', str(pid)]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
 def launch(name, args):
     env = dict(os.environ)
     if (CONFIG/'stage1.json').exists(): env.update(settings())
     release = Path(__file__).resolve().parents[1]
     if name == 'idea-capture':
+        if '--capture' in args and not any(flag in args for flag in ['--return-window', '--return-pid', '--service', '--backend', '--source-stdin']):
+            args = [*args, *direct_origin(env)]
         if '--backend' in args:
             temp = Path(env['IDEA_CAPTURE_BACKEND_STATE_DIR'])/'tmp'
             env['JAVA_TOOL_OPTIONS'] = env.get('JAVA_TOOL_OPTIONS','')+' -Djava.io.tmpdir='+str(temp)

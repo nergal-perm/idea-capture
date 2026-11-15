@@ -1,10 +1,12 @@
 # Zotero reader selection
 
-The independent Zotero extension adds **Capture selection** to the reader's selection popup. Select a passage in a PDF or HTML snapshot, click the action, add an optional original comment/category and Save in the shared form. Opening the form acknowledges intake only; **Saved on this device** follows durable local ownership. The existing plugin remains installed until the separate cutover gate.
+The independent Zotero extension adds **Capture selection** to the reader's selection popup. Select a passage in a PDF or HTML snapshot, click the action, add an optional original comment/category and Save in the shared form. Opening the form acknowledges intake only; **Saved on this device** follows durable local ownership. The final thin Omarchy integration opens that same form; installing this reader extension into the personal Zotero profile remains an owner action.
 
 ## Package and configuration
 
-Package `integrations/zotero/manifest.json` and `integrations/zotero/bootstrap.js` at the root of an XPI ZIP archive. Install the executable `scripts/capture-zotero.py` behind the stable `idea-capture-zotero` command and the shared desktop executable behind `idea-capture`. The helper also accepts an absolute `--launcher` or external `IDEA_CAPTURE_LAUNCHER`. It has no dependency on the Chromium adapter.
+The reviewed Linux release contains `sources/idea-capture-zotero.xpi` version 0.1.3 and stable installed `idea-capture-zotero`/`idea-capture` commands. Choose the current release's XPI in the plugin manager; it is not necessary to rebuild it or import a fixture library. Personal installed reader interaction remains unperformed until the owner records it.
+
+For development, package `integrations/zotero/manifest.json` and `integrations/zotero/bootstrap.js` at the root of an XPI ZIP archive. Install the executable `scripts/capture-zotero.py` behind the stable `idea-capture-zotero` command and the shared desktop executable behind `idea-capture`. The helper also accepts an absolute `--launcher` or external `IDEA_CAPTURE_LAUNCHER`. It has no dependency on the Chromium adapter.
 
 ```sh
 cd integrations/zotero
