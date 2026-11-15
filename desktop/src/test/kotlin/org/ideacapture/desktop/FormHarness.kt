@@ -102,6 +102,13 @@ class FormHarness {
         ui.onNodeWithText("Retry save").performClick()
         ui.waitUntil(10000) { exited || ui.onAllNodesWithText("Saved on this device").fetchSemanticsNodes().isNotEmpty() }
     }
+    @Test fun queueHasAnIdentifyingSourceLabelWhenReceivedTitleIsBlank() {
+        val source = SourceMaterial("  Queue source with missing title\n  ", SourceContext(title = ContextValue(" ", "received")))
+        ui.setContent { CaptureApp(false, source, onExit = { exited = true }) }
+        ui.onNodeWithText("New capture").performClick()
+        ui.onNodeWithText("Save").performClick()
+        ui.waitUntil(10000) { ui.onAllNodes(hasText("Queue source with missing title", substring = true)).fetchSemanticsNodes().isNotEmpty() && ui.onAllNodesWithText("Delivery queue").fetchSemanticsNodes().isNotEmpty() }
+    }
     @Test fun eachCategoryIsOptionalAndEditableBeforeSave() {
         val category = System.getenv("TEST_CATEGORY") ?: return
         ui.setContent { CaptureApp(true, onExit = { exited = true }) }

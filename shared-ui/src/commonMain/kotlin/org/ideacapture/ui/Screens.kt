@@ -69,10 +69,10 @@ fun QueueScreen(queue: List<QueuedCapture>, error: String?, onNewCapture: () -> 
             items(queue, key = { it.capture.id }) { item ->
                 val capture = item.capture
                 val source = capture.source
-                val hasSource = source != null && (source.text.isNotBlank() || source.context?.url != null)
+                val hasSource = source != null && (source.text.isNotBlank() || source.context?.url?.value?.isNotBlank() == true)
                 val composition = when { hasSource && capture.comment.isNotBlank() -> "Source + comment"; hasSource -> "Source"; else -> "Comment" }
-                val label = listOfNotNull(source?.context?.title?.value, source?.text?.takeIf { it.isNotBlank() },
-                    source?.context?.url?.value, capture.comment.takeIf { it.isNotBlank() }).firstOrNull() ?: "Capture"
+                val label = listOfNotNull(source?.context?.title?.value?.takeIf { it.isNotBlank() }, source?.text?.takeIf { it.isNotBlank() },
+                    source?.context?.url?.value?.takeIf { it.isNotBlank() }, capture.comment.takeIf { it.isNotBlank() }).firstOrNull() ?: "Capture"
                 Card(Modifier.fillMaxWidth(), elevation = 2.dp) {
                     Column(Modifier.padding(12.dp)) {
                         Text(label.replace('\n', ' ').replace('\r', ' ').take(80))

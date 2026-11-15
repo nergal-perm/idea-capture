@@ -54,6 +54,11 @@ with tempfile.TemporaryDirectory(prefix='idea-capture-form-recovery-') as tmp:
         assert capture['comment']=='  Immutable author comment\n  ' and capture['category']=='fact'
         assert capture['source']=={'text':'  Immutable received source Ω\n  ','context':{'title':{'value':'Received title','provenance':'received'},'url':{'value':'https://example.invalid/immutable','provenance':'received'},'application':{'value':'Received application','provenance':'received'},'filename':{'value':'Original file.pdf','provenance':'received'}}}
         print('PASS A04/A05/A06: actual lost postcommit response locks entire rich form; service restart and Retry recover exactly the same immutable capture/identity/time/category',flush=True)
+        service.stop(); label_state=t/'label'; label_state.mkdir(); service=m.Service(label_state); service.start()
+        ui=form(label_state,control,'queueHasAnIdentifyingSourceLabelWhenReceivedTitleIsBlank');finish(ui)
+        saved=service.queue();assert len(saved)==1 and saved[0]['capture']['source']['text']=='  Queue source with missing title\n  '
+        assert saved[0]['capture']['source']['context']['title']=={'value':' ','provenance':'received'}
+        print('PASS A01/A04: actual saved queue has an identifying source label when received title is blank, without rewriting captured context',flush=True)
     finally:
         if ui and ui.poll() is None:ui.terminate();ui.wait(timeout=10)
         service.stop()
