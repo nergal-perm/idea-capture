@@ -93,8 +93,9 @@ git hook run pre-commit
 The existing `eugene.daily-capture` Omarchy plugin, tests, and technical notes
 have moved into [apps/omarchy](apps/omarchy/README.md). It retains its current
 behavior: text input, an optional category, and direct Inbox writes with
-background title generation. Shared backend integration, voice input, a
-durable queue, and the other clients remain future work.
+background title generation. The plugin's shared backend integration, voice input and other clients remain future work.
+
+A separate [Kotlin local-save development slice](docs/development/local-save.md) now supplies a Compose comment form, a headless loopback service, a durable shared SQLite queue and an application-owned runtime. It does not deliver captures to the Inbox yet and does not replace the installed plugin. The selected common contracts/core/storage graph compiles for Android; that build is not an Android client.
 
 See the [plugin README](apps/omarchy/README.md) for installation and validation.
 

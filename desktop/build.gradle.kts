@@ -1,0 +1,19 @@
+plugins { kotlin("jvm"); kotlin("plugin.compose"); id("org.jetbrains.compose") }
+kotlin { jvmToolchain(21); compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+dependencies {
+    implementation(project(":client-service"))
+    implementation(project(":contracts"))
+    implementation(compose.desktop.currentOs)
+    implementation(compose.material)
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
+}
+compose.desktop { application {
+    mainClass = "org.ideacapture.desktop.MainKt"
+    nativeDistributions {
+        packageName = "IdeaCapture"
+        packageVersion = "0.1.0"
+        includeAllModules = true
+    }
+} }
+
+java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
