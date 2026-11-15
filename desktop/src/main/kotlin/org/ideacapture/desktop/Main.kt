@@ -70,6 +70,11 @@ private class ServiceClient {
             && saved.captureId == input.captureId && saved.capturedAt == input.capturedAt) { "Local save identity differs" }
         return saved
     }
+    fun retry(item: QueuedCapture) {
+        val response = request("POST", "/v1/captures/${item.capture.id}/retry")
+        if(response.statusCode() != 200) throw QueueDecisionFailure(runCatching { Json.decodeFromString<ServiceError>(response.body()).error }
+            .getOrDefault("Retry could not be scheduled. Restore the client service/storage; the capture is retained."))
+    }
     fun resolve(item: QueuedCapture, action: String) {
         val decision = ResolveUncertainty(inputFingerprint(item.capture.command()), requireNotNull(item.uncertaintyToken), action)
         val response = request("POST", "/v1/captures/${item.capture.id}/resolution", Json.encodeToString(decision))
@@ -99,7 +104,7 @@ fun main(args: Array<String>) {
         System.err.println("Cannot open or contact the UI owner. Restart the UI application; no incoming capture was saved."); kotlin.system.exitProcess(2)
     } ?: run { println(UI_READY); return }
     owner.use {
-        application {
+        application(exitProcessOnExit = false) {
             var visible by remember { mutableStateOf(true) }
             var captureMode by remember { mutableStateOf(captureEntry) }
             var windowError by remember { mutableStateOf<String?>(null) }
@@ -219,7 +224,18 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
             } else {
                 Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) { QueueScreen(queue, queueError ?: resolutionError, onNewCapture = { form = true },
-                    resolvingIds = resolvingIds, onResolve = { item, action ->
+                    resolvingIds = resolvingIds, onRetry = { item ->
+                        resolutionError = null
+                        resolvingIds = resolvingIds + item.capture.id
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { client.retry(item) }
+                                queue = withContext(Dispatchers.IO) { client.queue() }
+                            } catch (failure: QueueDecisionFailure) { resolutionError = failure.reason }
+                            catch (_: Exception) { resolutionError = "Retry could not be confirmed. Restore the client service; the capture is retained." }
+                            finally { resolvingIds = resolvingIds - item.capture.id }
+                        }
+                    }, onResolve = { item, action ->
                         resolutionError = null
                         resolvingIds = resolvingIds + item.capture.id
                         scope.launch {

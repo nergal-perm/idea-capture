@@ -67,6 +67,7 @@ data class QueuedCapture(
     val uncertaintyToken: String? = null,
     val reason: String? = null,
     val resolution: ResolveUncertainty? = null,
+    val errorCode: String? = null,
 )
 
 @Serializable

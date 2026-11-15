@@ -50,8 +50,14 @@ private fun saveFailure(failure: Throwable, knownNotCommitted: Boolean): Service
     return ServiceError(action, if (knownNotCommitted) "save_not_committed" else "save_outcome_unknown", kind)
 }
 
+class SystemDeliveryClock : DeliveryClock {
+    override fun now() = java.time.Instant.now().toString()
+    override fun after(seconds: Long) = java.time.Instant.now().plusSeconds(seconds).toString()
+    override fun isDue(at: String) = !java.time.Instant.parse(at).isAfter(java.time.Instant.now())
+}
+
 fun runService(beforeCommit: () -> Unit = {}, afterCommit: () -> Unit = {},
-    configureStorage: (SQLiteConnection) -> Unit = {}, beforeSchemaCommit: () -> Unit = {}, observeFailure: (Exception) -> Unit = {}, afterAccount: () -> Unit = {}, beforeCleanupCommit: () -> Unit = {}, beforeResolutionCommit: () -> Unit = {}, afterResolutionCommit: () -> Unit = {}) {
+    configureStorage: (SQLiteConnection) -> Unit = {}, beforeSchemaCommit: () -> Unit = {}, observeFailure: (Exception) -> Unit = {}, afterAccount: () -> Unit = {}, beforeCleanupCommit: () -> Unit = {}, beforeResolutionCommit: () -> Unit = {}, afterResolutionCommit: () -> Unit = {}, clock: DeliveryClock = SystemDeliveryClock()) {
     val state = stateDirectory()
     Files.createDirectories(state)
     Files.setPosixFilePermissions(state, PosixFilePermissions.fromString("rwx------"))
@@ -68,10 +74,36 @@ fun runService(beforeCommit: () -> Unit = {}, afterCommit: () -> Unit = {},
             val token = UUID.randomUUID().toString() + UUID.randomUUID().toString()
             val gate = Any()
             val stopped = CountDownLatch(1)
+            val deliveryProblems = mutableMapOf<String, String>()
+            val storageRetryAt = mutableMapOf<String, String>()
+            val storageFailures = mutableMapOf<String, Int>()
+            val inFlight = mutableSetOf<String>()
+            val workers = java.util.concurrent.Executors.newCachedThreadPool()
             val delivery = System.getenv("IDEA_CAPTURE_BACKEND_URL")?.let { url ->
-                val orchestrator = DeliveryOrchestrator(queue, HttpsBackend(url), ::inputFingerprint)
+                val backend = runCatching<CaptureBackend> { HttpsBackend(url) }.getOrElse {
+                    object : CaptureBackend {
+                        override fun status(id: String): DeliveryStatus? = throw DeliveryProtocolError("backend_configuration")
+                        override fun submit(capture: CaptureDescription): DeliveryStatus = throw DeliveryProtocolError("backend_configuration")
+                        override fun resolve(id: String, decision: ResolveUncertainty): DeliveryStatus = throw DeliveryProtocolError("backend_configuration")
+                    }
+                }
+                val orchestrator = DeliveryOrchestrator(queue, backend, ::inputFingerprint, clock) { operation -> synchronized(gate) { try { operation() } catch (failure: DeliveryProtocolError) { throw failure } catch (failure: Exception) { throw DeliveryStorageError(failure) } } }
                 java.util.concurrent.Executors.newSingleThreadScheduledExecutor().also { executor ->
-                    executor.scheduleWithFixedDelay({ synchronized(gate) { runCatching { orchestrator.scan() } } }, 0, 1, java.util.concurrent.TimeUnit.SECONDS)
+                    executor.scheduleWithFixedDelay({
+                        val due = synchronized(gate) { runCatching { orchestrator.due().filter { (storageRetryAt[it.capture.id]?.let(clock::isDue) != false) && inFlight.add(it.capture.id) } }.getOrDefault(emptyList()) }
+                        due.forEach { item -> workers.submit {
+                            try {
+                                orchestrator.deliver(item)
+                                synchronized(gate) { deliveryProblems.remove(item.capture.id); storageRetryAt.remove(item.capture.id); storageFailures.remove(item.capture.id) }
+                            } catch (_: Exception) {
+                                synchronized(gate) {
+                                    val failures = (storageFailures[item.capture.id] ?: 0).coerceAtMost(9)
+                                    storageRetryAt[item.capture.id] = clock.after((1L shl failures).coerceAtMost(300))
+                                    storageFailures[item.capture.id] = failures + 1
+                                    deliveryProblems[item.capture.id] = "Local delivery storage could not be updated. The complete capture and last durable outcome are retained. Repair device space, permissions or storage, then Retry; restart the client service if needed. Retry checks backend status first." }
+                            } finally { synchronized(gate) { inFlight.remove(item.capture.id) } }
+                        } }
+                    }, 0, 250, java.util.concurrent.TimeUnit.MILLISECONDS)
                 }
             }
             val server = embeddedServer(CIO, host = "127.0.0.1", port = 0) {
@@ -86,7 +118,12 @@ fun runService(beforeCommit: () -> Unit = {}, afterCommit: () -> Unit = {},
                     post("/v1/captures/{id}/resolution") {
                         try {
                             val decision = call.receive<ResolveUncertainty>()
-                            synchronized(gate) { queue.requestResolution(call.parameters["id"]!!, decision) }
+                            synchronized(gate) {
+                                val id = call.parameters["id"]!!
+                                queue.requestResolution(id, decision)
+                                val item = queue.pending().first { it.capture.id == id }
+                                queue.schedule(id, item.attempts, clock.now())
+                            }
                             afterResolutionCommit()
                             call.respond(mapOf("status" to "decision_saved"))
                         } catch (_: ResolutionConflict) { call.respond(HttpStatusCode.Conflict, ServiceError("This uncertainty decision no longer applies. Refresh the queue.", "resolution_conflict")) }
@@ -94,7 +131,21 @@ fun runService(beforeCommit: () -> Unit = {}, afterCommit: () -> Unit = {},
                         catch (_: IllegalArgumentException) { call.respond(HttpStatusCode.BadRequest, ServiceError("Invalid uncertainty decision", "invalid_resolution")) }
                         catch (_: Exception) { call.respond(HttpStatusCode.ServiceUnavailable, ServiceError("Decision could not be saved. The complete capture is retained.", "storage_unavailable")) }
                     }
-                    get("/v1/queue") { call.respond(synchronized(gate) { queue.pending() }) }
+                    post("/v1/captures/{id}/retry") {
+                        try {
+                            synchronized(gate) {
+                                val item = queue.pending().firstOrNull { it.capture.id == call.parameters["id"] } ?: throw NoSuchElementException()
+                                queue.schedule(item.capture.id, 0, clock.now(),
+                                    if(item.uncertaintyToken != null || item.state == "uncertain") "uncertain" else "waiting")
+                                deliveryProblems.remove(item.capture.id); storageRetryAt.remove(item.capture.id); storageFailures.remove(item.capture.id)
+                            }
+                            call.respond(mapOf("status" to "retry_scheduled"))
+                        } catch (_: NoSuchElementException) { call.respond(HttpStatusCode.NotFound, ServiceError("Capture no longer pending")) }
+                        catch (_: Exception) { call.respond(HttpStatusCode.ServiceUnavailable, ServiceError("Retry could not be scheduled. Repair local storage; the capture is retained.", "storage_unavailable")) }
+                    }
+                    get("/v1/queue") { call.respond(synchronized(gate) { queue.pending().map { item ->
+                        deliveryProblems[item.capture.id]?.let { item.copy(reason = it) } ?: item
+                    } }) }
                     get("/v1/submissions/{requestId}") {
                         val saved = synchronized(gate) { queue.submission(call.parameters["requestId"]!!) }
                         if (saved == null) call.respond(HttpStatusCode.NotFound, ServiceError("Submission not committed"))
@@ -153,7 +204,7 @@ fun runService(beforeCommit: () -> Unit = {}, afterCommit: () -> Unit = {},
                 val hook = Thread { server.stop(500, 1500); stopped.countDown() }
                 Runtime.getRuntime().addShutdownHook(hook)
                 try { stopped.await() } finally { runCatching { Runtime.getRuntime().removeShutdownHook(hook) } }
-            } finally { delivery?.shutdownNow(); server.stop(500, 1500); synchronized(gate) { queue.close() } }
+            } finally { delivery?.shutdownNow(); workers.shutdownNow(); workers.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS); server.stop(500, 1500); synchronized(gate) { queue.close() } }
         }
     }
 }
