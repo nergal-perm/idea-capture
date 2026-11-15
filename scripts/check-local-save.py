@@ -16,6 +16,7 @@ with tempfile.TemporaryDirectory(prefix="idea-capture-local-save-") as tmp:
     state = Path(tmp)
     env = dict(os.environ, IDEA_CAPTURE_STATE_DIR=tmp, TZ="Pacific/Kiritimati")
     process = None
+    candidates = {}
     def start():
         global process
         process = subprocess.Popen([str(launcher), "--service"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -39,6 +40,10 @@ with tempfile.TemporaryDirectory(prefix="idea-capture-local-save-") as tmp:
         headers = {"Content-Type": "application/json"}
         if token: headers["Authorization"] = "Bearer " + d["token"]
         if origin: headers["Origin"] = origin
+        if method == "PUT" and body is not None:
+            body = dict(body)
+            candidate = candidates.setdefault(route, {"captureId": str(uuid.uuid4()), "capturedAt": "2026-11-15T18:19:20.123+14:00"})
+            body.update(candidate)
         data = None if body is None else json.dumps(body, ensure_ascii=False).encode()
         req = urllib.request.Request(f"http://127.0.0.1:{d['port']}{route}", data=data, headers=headers, method=method)
         try:
@@ -64,24 +69,26 @@ with tempfile.TemporaryDirectory(prefix="idea-capture-local-save-") as tmp:
         submission = str(uuid.uuid4())
         status, saved = request("PUT", "/v1/submissions/" + submission, {"version": 1, "comment": text})
         assert status == 200, (status, saved)
-        assert saved["capture"]["comment"] == text
-        assert saved["state"] == "waiting"
-        assert saved["capture"]["capturedAt"].endswith("+14:00"), saved
-        assert saved["capture"]["localDate"] == saved["capture"]["capturedAt"][:10]
-        assert saved["capture"]["utcOffset"] == "+14:00"
-        assert request("GET", "/v1/queue")[1] == [saved]
+        assert "comment" not in saved
+        queued = request("GET", "/v1/queue")[1][0]
+        assert queued["capture"]["comment"] == text
+        assert queued["state"] == "waiting"
+        assert saved["capturedAt"].endswith("+14:00"), saved
+        assert saved["localDate"] == saved["capturedAt"][:10]
+        assert saved["utcOffset"] == "+14:00"
+        assert request("GET", "/v1/queue")[1] == [queued]
         assert request("PUT", "/v1/submissions/" + submission, {"version": 1, "comment": text}) == (200, saved)
         assert request("PUT", "/v1/submissions/" + submission, {"version": 1, "comment": "changed"})[0] == 409
-        assert request("GET", "/v1/queue")[1] == [saved]
+        assert request("GET", "/v1/queue")[1] == [queued]
         print("PASS A05/A06: same submission replays prior result; changed body cannot overwrite")
         stop()
         current = start()
         assert request("GET", "/v1/submissions/" + submission) == (200, saved)
-        assert request("GET", "/v1/queue")[1] == [saved]
+        assert request("GET", "/v1/queue")[1] == [queued]
         repeated = request("PUT", "/v1/submissions/" + str(uuid.uuid4()), {"version": 1, "comment": text})
         assert repeated[0] == 200
-        assert repeated[1]["capture"]["id"] != saved["capture"]["id"]
-        assert repeated[1]["capture"]["comment"] == text
+        assert repeated[1]["captureId"] != saved["captureId"]
+        assert request("GET", "/v1/queue")[1][1]["capture"]["comment"] == text
         assert len(request("GET", "/v1/queue")[1]) == 2
         assert request("PUT", "/v1/submissions/" + str(uuid.uuid4()), {"version": 99, "comment": "new"})[0] == 400
         assert len(request("GET", "/v1/queue")[1]) == 2

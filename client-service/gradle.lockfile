@@ -1,12 +1,12 @@
 # This is a Gradle generated file for dependency locking.
 # Manual edits can break the build and are not advised.
 # This file is expected to be part of source control.
-androidx.annotation:annotation-jvm:1.9.1=runtimeClasspath
-androidx.annotation:annotation:1.9.1=runtimeClasspath
-androidx.sqlite:sqlite-bundled-jvm:2.6.1=runtimeClasspath
-androidx.sqlite:sqlite-bundled:2.6.1=runtimeClasspath
-androidx.sqlite:sqlite-jvm:2.6.1=runtimeClasspath
-androidx.sqlite:sqlite:2.6.1=runtimeClasspath
+androidx.annotation:annotation-jvm:1.9.1=compileClasspath,runtimeClasspath
+androidx.annotation:annotation:1.9.1=compileClasspath,runtimeClasspath
+androidx.sqlite:sqlite-bundled-jvm:2.6.1=compileClasspath,runtimeClasspath
+androidx.sqlite:sqlite-bundled:2.6.1=compileClasspath,runtimeClasspath
+androidx.sqlite:sqlite-jvm:2.6.1=compileClasspath,runtimeClasspath
+androidx.sqlite:sqlite:2.6.1=compileClasspath,runtimeClasspath
 com.typesafe:config:1.4.4=compileClasspath,runtimeClasspath
 io.ktor:ktor-events-jvm:3.3.1=compileClasspath,runtimeClasspath
 io.ktor:ktor-events:3.3.1=compileClasspath,runtimeClasspath

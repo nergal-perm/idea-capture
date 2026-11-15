@@ -10,3 +10,11 @@ dependencies {
 }
 
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+
+// Separate test-process launcher; no fault controls are packaged in production.
+tasks.register("faultHarnessClasspath") {
+    dependsOn("testClasses")
+    doLast {
+        layout.buildDirectory.file("fault-classpath.txt").get().asFile.writeText(sourceSets["test"].runtimeClasspath.asPath)
+    }
+}
