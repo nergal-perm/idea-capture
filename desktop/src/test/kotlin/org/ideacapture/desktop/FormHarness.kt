@@ -25,6 +25,18 @@ class FormHarness {
         enter("Source material", "  Цитата 🐈\nnext line\n  ")
         save()
     }
+    @Test fun chromiumAdapterSourceTravelsThroughTheActualForm() {
+        val source = kotlinx.serialization.json.Json.decodeFromString<SourceMaterial>(System.`in`.readBytes().toString(Charsets.UTF_8))
+        ui.setContent { CaptureApp(true, source, onExit = { exited = true }) }
+        field("Source material").assertTextContains("  Привет Ω 😀\nLine two — café\n  ")
+        ui.onNodeWithText("Title missing — optionally add it").performScrollTo().assertExists()
+        if (System.getenv("TEST_CHROMIUM_COMMENT") == "1") {
+            enter("Your own comment", "  Original Chromium thought Ω\n  ")
+            enter("Title", "Author completed title")
+            category("idea")
+        }
+        save()
+    }
     @Test fun commentOnlyCaptureTravelsThroughTheActualForm() {
         ui.setContent { CaptureApp(true, onExit = { exited = true }) }
         enter("Your own comment", "  Моя мысль Ω 😀\n\nnext line\n  ")
