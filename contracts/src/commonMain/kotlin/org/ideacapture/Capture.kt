@@ -34,7 +34,8 @@ fun validateText(input: SaveComment) {
 }
 
 @Serializable
-data class DeliveryStatus(val version: Int = 1, val captureId: String, val fingerprint: String, val state: String)
+data class DeliveryStatus(val version: Int = 1, val captureId: String, val fingerprint: String, val state: String,
+    val uncertaintyToken: String? = null, val reason: String? = null)
 
 fun CaptureDescription.command() = SaveComment(version, comment, id, capturedAt, source, category)
 
@@ -63,6 +64,9 @@ data class QueuedCapture(
     val state: String = "waiting",
     val attempts: Long = 0,
     val nextAttemptAt: String,
+    val uncertaintyToken: String? = null,
+    val reason: String? = null,
+    val resolution: ResolveUncertainty? = null,
 )
 
 @Serializable
@@ -74,3 +78,8 @@ data class ServiceError(val error: String, val code: String = "request_failed", 
 class CaptureConflict : Exception("Capture already has different immutable content")
 
 class UnsupportedCaptureVersion : IllegalArgumentException("Unsupported capture version; upgrade the application")
+
+@Serializable
+data class ResolveUncertainty(val fingerprint: String, val uncertaintyToken: String, val action: String)
+
+class ResolutionConflict : Exception("Uncertainty episode or decision no longer matches")

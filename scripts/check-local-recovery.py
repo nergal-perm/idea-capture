@@ -192,7 +192,7 @@ def run():
             # Fixture mutation is setup only; observations remain public API/process behavior.
             with sqlite3.connect(Path(tmp) / 'queue.sqlite') as db: db.execute('PRAGMA user_version=999')
             s.start(ready=False); s.process.wait(timeout=5); assert s.process.returncode != 0; s.stop()
-            with sqlite3.connect(Path(tmp) / 'queue.sqlite') as db: db.execute('PRAGMA user_version=2')
+            with sqlite3.connect(Path(tmp) / 'queue.sqlite') as db: db.execute('PRAGMA user_version=3')
             s.start(); assert s.queue() == original
             print('PASS A09: schema initialization interrupted transaction recovers; future schema fails without reset')
         finally: s.stop()
@@ -202,6 +202,7 @@ def run():
             try:
                 s.start(previous=True)
                 status, old = s.call('PUT', path, {'version': 1, 'comment': text}); assert status == 200
+                old.update(uncertaintyToken=None, reason=None, resolution=None)
                 old['capture'].update(source=None, category=None)  # Added optional fields are semantically absent.
                 s.stop()
                 s.start('schema', ready=False); s.checkpoint(); s.stop(kill=True)

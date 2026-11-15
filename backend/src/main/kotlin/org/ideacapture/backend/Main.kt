@@ -16,6 +16,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.*
 import java.nio.file.attribute.PosixFilePermissions
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -56,6 +57,15 @@ fun runBackend(checkpoint: (String) -> Unit = {}, configureStorage: (SQLiteConne
                                 call.respond(status)
                             }
                         }
+                        post("/v1/captures/{id}/resolution") {
+                            try {
+                                val result = store.resolve(call.parameters["id"]!!, call.receive<ResolveUncertainty>())
+                                call.respond(result)
+                            } catch (_: CaptureConflict) { call.respond(HttpStatusCode.Conflict, ServiceError("Capture fingerprint differs", "identity_conflict", "protocol_intervention")) }
+                            catch (_: ResolutionConflict) { call.respond(HttpStatusCode.Conflict, ServiceError("This uncertainty decision no longer applies. Refresh the queue.", "resolution_conflict", "protocol_intervention")) }
+                            catch (_: IllegalArgumentException) { call.respond(HttpStatusCode.BadRequest, ServiceError("Invalid uncertainty decision", "invalid_resolution", "protocol_intervention")) }
+                            catch (_: Exception) { call.respond(HttpStatusCode.ServiceUnavailable, ServiceError("Decision could not be committed", "storage_unavailable")) }
+                        }
                         put("/v1/captures/{id}") {
                             try {
                                 val text = call.receiveText()
@@ -92,15 +102,62 @@ private class BackendStore(path: Path, private val vault: Path, private val inbo
     init {
         db.execSQL("PRAGMA journal_mode=WAL"); db.execSQL("PRAGMA synchronous=FULL")
         val version = db.prepare("PRAGMA user_version").use { it.step(); it.getLong(0) }
-        check(version <= 1) { "Unsupported backend schema" }
+        check(version <= 2) { "Unsupported backend schema" }
         if (version == 0L) tx {
             db.execSQL("CREATE TABLE captures (id TEXT PRIMARY KEY NOT NULL, fingerprint TEXT NOT NULL, state TEXT NOT NULL, description TEXT, attempt TEXT, destination TEXT, digest TEXT)")
             db.execSQL("PRAGMA user_version=1")
         }
-        // Missing paths prove nothing, including a crash immediately before link().
-        tx { db.execSQL("UPDATE captures SET state='uncertain' WHERE state='publishing'") }
+        if (version < 2) tx {
+            db.execSQL("ALTER TABLE captures ADD COLUMN resolution_token TEXT")
+            db.execSQL("ALTER TABLE captures ADD COLUMN resolution_action TEXT")
+            db.execSQL("PRAGMA user_version=2")
+        }
+        recover()
         cleanup()
         configureStorage(db)
+    }
+    /** Only the exact intended regular file is evidence; absence never permits republication. */
+    private fun recover() {
+        val attempts = db.prepare("SELECT id,attempt,destination,digest FROM captures WHERE state='publishing'").use {
+            buildList { while (it.step()) add(List(4) { index -> it.getText(index) }) }
+        }
+        for ((id, attempt, destination, expected) in attempts) {
+            val complete = runCatching {
+                require(Path.of(destination).fileName.toString() == destination)
+                val path = inbox.resolve(destination)
+                val before = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                require(before.isRegularFile && before.fileKey() != null)
+                FileChannel.open(path, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { file ->
+                    val hash = MessageDigest.getInstance("SHA-256")
+                    val buffer = ByteBuffer.allocate(8192)
+                    var header: String? = null
+                    while (file.read(buffer) != -1) {
+                        buffer.flip()
+                        if (header == null) {
+                            val prefix = buffer.asReadOnlyBuffer()
+                            val bytes = ByteArray(prefix.remaining()); prefix.get(bytes)
+                            header = bytes.toString(Charsets.UTF_8)
+                        }
+                        hash.update(buffer); buffer.clear()
+                    }
+                    val metadata = header.orEmpty().lineSequence().take(20).toList()
+                    require("captureId: ${Json.encodeToString(id)}" in metadata && "captureAttempt: ${Json.encodeToString(attempt)}" in metadata)
+                    require(hash.digest().joinToString("") { "%02x".format(it) } == expected)
+                    file.force(true)
+                    val after = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                    require(after.isRegularFile && before.fileKey() == after.fileKey() && before.size() == after.size() && before.lastModifiedTime() == after.lastModifiedTime())
+                    directorySync()
+                    val final = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                    require(final.isRegularFile && final.fileKey() == before.fileKey() && final.size() == before.size() && final.lastModifiedTime() == before.lastModifiedTime())
+                }
+                true
+            }.getOrDefault(false)
+            tx {
+                db.prepare(if (complete) "UPDATE captures SET state='delivered',description=NULL,attempt=NULL,destination=NULL,digest=NULL,resolution_token=NULL,resolution_action=NULL WHERE id=?"
+                    else "UPDATE captures SET state='uncertain' WHERE id=?").use { it.bindText(1,id); it.step() }
+                checkpoint("recovery_before_commit")
+            }
+        }
     }
     private fun <T> tx(block: () -> T): T {
         db.execSQL("BEGIN IMMEDIATE")
@@ -108,10 +165,43 @@ private class BackendStore(path: Path, private val vault: Path, private val inbo
         catch (failure: Throwable) { runCatching { db.execSQL("ROLLBACK") }; throw failure }
     }
     fun status(id: String): DeliveryStatus? = synchronized(gate) {
-        db.prepare("SELECT fingerprint,state FROM captures WHERE id=?").use {
+        db.prepare("SELECT fingerprint,state,attempt FROM captures WHERE id=?").use {
             it.bindText(1, id)
-            if (it.step()) DeliveryStatus(captureId=id, fingerprint=it.getText(0), state=it.getText(1)) else null
+            if (it.step()) {
+                val state = it.getText(1)
+                DeliveryStatus(captureId=id, fingerprint=it.getText(0), state=state,
+                    uncertaintyToken=if (state == "uncertain") it.getText(2) else null,
+                    reason=if (state == "uncertain") "Publication could not be established after an interruption. Confirm prior delivery or explicitly authorize another publication." else null)
+            } else null
         }
+    }
+    fun resolve(id: String, decision: ResolveUncertainty): DeliveryStatus = synchronized(gate) {
+        require(decision.action in listOf("confirm_prior_delivery", "authorize_new_attempt"))
+        val current = status(id) ?: throw ResolutionConflict()
+        if (current.fingerprint != decision.fingerprint) throw CaptureConflict()
+        if (current.state == "delivered") return@synchronized current
+        val previous = db.prepare("SELECT resolution_token,resolution_action FROM captures WHERE id=?").use {
+            it.bindText(1,id); it.step()
+            if (it.isNull(0)) null else it.getText(0) to it.getText(1)
+        }
+        if (previous?.first == decision.uncertaintyToken) {
+            if (previous.second != decision.action) throw ResolutionConflict()
+            return@synchronized current
+        }
+        if (current.state != "uncertain" || current.uncertaintyToken != decision.uncertaintyToken) throw ResolutionConflict()
+        checkpoint("decision_requested")
+        tx {
+            val confirm = decision.action == "confirm_prior_delivery"
+            db.prepare(if (confirm) "UPDATE captures SET state='delivered',description=NULL,attempt=NULL,destination=NULL,digest=NULL,resolution_token=NULL,resolution_action=NULL WHERE id=? AND state='uncertain' AND attempt=?"
+                else "UPDATE captures SET state='accepted',attempt=NULL,destination=NULL,digest=NULL,resolution_token=?,resolution_action=? WHERE id=? AND state='uncertain' AND attempt=?").use {
+                var index = 1
+                if (!confirm) { it.bindText(index++,decision.uncertaintyToken); it.bindText(index++,decision.action) }
+                it.bindText(index++,id); it.bindText(index,decision.uncertaintyToken); it.step()
+            }
+            checkpoint("decision_before_commit")
+        }
+        checkpoint("decision_committed")
+        status(id)!!
     }
     fun accept(capture: CaptureDescription): DeliveryStatus = synchronized(gate) {
         val hash = fingerprint(capture.command())
@@ -203,7 +293,7 @@ private class BackendStore(path: Path, private val vault: Path, private val inbo
             directorySync()
             checkpoint("publication_synced")
             synchronized(gate) {
-                tx { db.prepare("UPDATE captures SET state='delivered',description=NULL,attempt=NULL,destination=NULL,digest=NULL WHERE id=?").use { it.bindText(1,c.id); it.step() } }
+                tx { db.prepare("UPDATE captures SET state='delivered',description=NULL,attempt=NULL,destination=NULL,digest=NULL,resolution_token=NULL,resolution_action=NULL WHERE id=?").use { it.bindText(1,c.id); it.step() }; checkpoint("receipt_before_commit") }
             }
             checkpoint("receipt_committed")
         } catch (failure: Exception) {
@@ -218,7 +308,8 @@ private class BackendStore(path: Path, private val vault: Path, private val inbo
     private fun cleanup() {
         Files.newDirectoryStream(inbox, ".idea-capture-*.tmp").use { files ->
             for (path in files) {
-                val match = Regex("^\\.idea-capture-([a-f0-9-]{36})-([a-f0-9-]{36})\\.tmp$").matchEntire(path.fileName.toString()) ?: continue
+                // Capture IDs retain every accepted UUID spelling; only the generated attempt has fixed width.
+                val match = Regex("^\\.idea-capture-(.+)-([a-f0-9-]{36})\\.tmp$").matchEntire(path.fileName.toString()) ?: continue
                 val state = status(match.groupValues[1])?.state
                 if (state == "delivered" || state == "accepted") runCatching { Files.deleteIfExists(path); directorySync() }
             }
