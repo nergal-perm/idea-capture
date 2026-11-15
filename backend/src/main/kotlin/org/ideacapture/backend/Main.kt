@@ -51,7 +51,10 @@ fun runBackend(checkpoint: (String) -> Unit = {}, configureStorage: (SQLiteConne
                         get("/v1/captures/{id}") {
                             val status = store.status(call.parameters["id"]!!)
                             if (status == null) call.respond(HttpStatusCode.NotFound, ServiceError("Unknown capture", "not_found"))
-                            else call.respond(status)
+                            else {
+                                if (status.state == "delivered") checkpoint("delivered_response")
+                                call.respond(status)
+                            }
                         }
                         put("/v1/captures/{id}") {
                             try {
@@ -64,9 +67,11 @@ fun runBackend(checkpoint: (String) -> Unit = {}, configureStorage: (SQLiteConne
                                 require(time.toLocalDate().toString() == capture.localDate && time.offset.id == capture.utcOffset)
                                 val result = store.accept(capture)
                                 checkpoint("intake_committed")
+                                if (result.state == "delivered") checkpoint("delivered_response")
                                 call.respond(if (result.state == "delivered") HttpStatusCode.OK else HttpStatusCode.Accepted, result)
-                            } catch (_: CaptureConflict) { call.respond(HttpStatusCode.Conflict, ServiceError("Capture has different immutable content", "identity_conflict")) }
-                            catch (_: IllegalArgumentException) { call.respond(HttpStatusCode.BadRequest, ServiceError("Invalid or unsupported capture description", "invalid_capture")) }
+                            } catch (_: UnsupportedCaptureVersion) { call.respond(HttpStatusCode.BadRequest, ServiceError("Unsupported capture version; upgrade the application", "unsupported_version", "protocol_intervention")) }
+                            catch (_: CaptureConflict) { call.respond(HttpStatusCode.Conflict, ServiceError("Capture has different immutable content", "identity_conflict", "protocol_intervention")) }
+                            catch (_: IllegalArgumentException) { call.respond(HttpStatusCode.BadRequest, ServiceError("Invalid or unsupported capture description", "invalid_capture", "protocol_intervention")) }
                             catch (_: Exception) { call.respond(HttpStatusCode.ServiceUnavailable, ServiceError("Backend storage unavailable", "storage_unavailable")) }
                         }
                     }

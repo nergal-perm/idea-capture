@@ -21,15 +21,23 @@ class HttpsBackend(baseUrl: String) : CaptureBackend {
         if (body == null) builder.GET() else builder.PUT(HttpRequest.BodyPublishers.ofString(body))
         return http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
     }
+    private fun checkResponse(response: HttpResponse<String>, accepted: List<Int>) {
+        if (response.statusCode() in accepted) return
+        if (response.statusCode() in listOf(400, 409)) {
+            val code = runCatching { Json.decodeFromString<ServiceError>(response.body()).code }.getOrNull()
+            throw DeliveryProtocolError(if (code in listOf("unsupported_version", "identity_conflict", "invalid_capture")) code!! else "invalid_capture")
+        }
+        check(false) { "Backend request unavailable" }
+    }
     override fun status(id: String): DeliveryStatus? {
         val response = request(id, null)
         if (response.statusCode() == 404) return null
-        check(response.statusCode() == 200)
+        checkResponse(response, listOf(200))
         return Json.decodeFromString(response.body())
     }
     override fun submit(capture: CaptureDescription): DeliveryStatus {
         val response = request(capture.id, Json.encodeToString(capture))
-        check(response.statusCode() in listOf(200, 202))
+        checkResponse(response, listOf(200, 202))
         return Json.decodeFromString(response.body())
     }
 }

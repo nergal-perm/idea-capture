@@ -24,7 +24,7 @@ fun canonicalInput(input: SaveComment): String = buildJsonObject {
 }.toString()
 
 fun validateText(input: SaveComment) {
-    require(input.version == 1) { "Unsupported capture version" }
+    if (input.version != 1) throw UnsupportedCaptureVersion()
     require(input.category == null || input.category in listOf("task", "event", "fact", "emotion", "idea", "question"))
     val context = input.source?.context
     val values = listOfNotNull(context?.title, context?.url, context?.application, context?.filename)
@@ -72,3 +72,5 @@ data class ServiceDiscovery(val version: Int = 1, val port: Int, val token: Stri
 data class ServiceError(val error: String, val code: String = "request_failed", val cause: String = "service_unavailable")
 
 class CaptureConflict : Exception("Capture already has different immutable content")
+
+class UnsupportedCaptureVersion : IllegalArgumentException("Unsupported capture version; upgrade the application")
