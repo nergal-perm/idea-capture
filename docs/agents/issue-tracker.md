@@ -2,6 +2,8 @@
 
 Issues and specs live in GitHub Issues for `nergal-perm/idea-capture`. Use the `gh` CLI for all operations.
 
+Follow the Markdown formatting rule in the repository's root `AGENTS.md`: each prose paragraph must be one physical line, with blank lines between paragraphs. Check the publication body before sending it; do not copy hard-wrapped prose into GitHub issues, comments or pull requests.
+
 ## Conventions
 
 - **Create an issue**: `gh issue create --repo nergal-perm/idea-capture --title "..." --body-file <file>`. Write multiline bodies to a temporary file and pass it with `--body-file`.

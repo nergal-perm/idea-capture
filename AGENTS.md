@@ -12,6 +12,14 @@ notes outside the repository. Use external configuration and neutral examples.
 
 Create commits or push changes only when the owner explicitly asks.
 
+## Markdown formatting
+
+Write each prose paragraph on one physical line and separate paragraphs with a blank line. Let the editor or renderer wrap text visually; do not hard-wrap prose to a fixed column width or put each sentence on a separate line.
+
+Preserve structural line breaks in headings, lists, tables, blockquotes and code blocks. Use explicit line breaks within prose only when the content requires them.
+
+Apply this rule to Markdown files and to generated GitHub issue, comment and pull-request bodies, including temporary publication files. Before publishing text copied from a hard-wrapped source, join the prose lines within each paragraph without flattening the Markdown structure. GitHub Issues renders those source newlines as visible breaks.
+
 ## Agent skills
 
 ### Issue tracker
