@@ -6,11 +6,14 @@ import fcntl
 import hashlib
 import json
 import os
+import re
+import stat
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HOME = Path.home()
 CONFIG = Path(os.environ.get('XDG_CONFIG_HOME', HOME/'.config'))/'idea-capture'
@@ -73,7 +76,7 @@ def replacement_guard():
         yield
 
 def manifest(directory):
-    return [{'path':str(p.relative_to(directory)), 'sha256':hashlib.sha256(p.read_bytes()).hexdigest(), 'executable':bool(p.stat().st_mode & 0o111)} for p in sorted(directory.rglob('*')) if p.is_file() and p.name != 'manifest.json']
+    return [{'path':str(p.relative_to(directory)), 'sha256':hashlib.sha256(p.read_bytes()).hexdigest(), 'executable':bool(p.stat().st_mode & 0o111)} for p in sorted(directory.rglob('*')) if p.is_file() and p != directory/'manifest.json']
 
 def verify(package):
     expected = json.loads((package/'manifest.json').read_text())
@@ -129,6 +132,85 @@ def install(package):
             systemctl('daemon-reload'); systemctl('start', *active)
     print('Installed 0.1.0 '+identity)
 
+def omarchy_cutover(args):
+    """Rotate one explicitly owned scan entry; public plugin identity stays stable."""
+    release = args.package.resolve(strict=True)
+    identity = verify(release)
+    source = release/'sources/omarchy-plugin'
+    plugin_id = 'eugene.daily-capture'
+    if json.loads((source/'manifest.json').read_text()).get('id') != plugin_id:
+        raise RuntimeError('Unexpected public Omarchy plugin ID')
+    # The validator rejects a top-level symlink: validate the concrete release.
+    subprocess.run(['omarchy', 'plugin', 'validate', str(source)], check=True, capture_output=True, timeout=10)
+    plugins = args.plugins_dir.absolute()
+    receipt = STATE/'omarchy-entry.json'
+    prior = json.loads(receipt.read_text()) if receipt.exists() else None
+    previous_name = args.previous_entry or (prior['entry'] if prior else None)
+    if not previous_name or Path(previous_name).name != previous_name or previous_name.startswith('.'):
+        raise RuntimeError('Specify the exact previous scan-entry basename for first cutover')
+    previous = plugins/previous_name
+    if prior and (previous_name != prior['entry'] or str(plugins) != prior['plugins'] or not previous.is_symlink() or str(previous.resolve()) != prior['source']):
+        raise RuntimeError('Managed Omarchy entry changed externally; refusing replacement')
+    if json.loads((previous/'manifest.json').read_text()).get('id') != plugin_id:
+        raise RuntimeError('Previous entry does not have the expected public ID')
+    for entry in plugins.iterdir():
+        if entry == previous or not (entry/'manifest.json').is_file(): continue
+        if json.loads((entry/'manifest.json').read_text()).get('id') == plugin_id:
+            raise RuntimeError('Another scan entry uses the same public plugin ID; refusing ambiguous ownership')
+    destination = plugins/('idea-capture-'+identity)
+    def shell(*words):
+        return subprocess.run(['omarchy-shell', *words], check=True, capture_output=True, text=True, timeout=3).stdout.strip()
+    def ready():
+        deadline = time.monotonic()+args.timeout
+        while time.monotonic() < deadline:
+            try:
+                status = json.loads(shell(plugin_id, 'status'))
+                if status.get('writeMode') == 'backend' and status.get('opened') is False and status.get('busy') is False:
+                    return
+            except (ValueError, subprocess.SubprocessError): pass
+            time.sleep(.05)
+        raise RuntimeError('Public Omarchy backend readiness was not confirmed')
+    with replacement_guard():
+        if destination == previous:
+            ready()
+            print('Omarchy backend already ready '+identity)
+            return
+        if destination.exists() or destination.is_symlink():
+            raise RuntimeError('Generation scan pathname already exists; refusing reuse')
+        private_dir(STATE)
+        backup = Path(tempfile.mkdtemp(prefix='omarchy-backup-', dir=STATE))
+        # Materialize the old source before retiring its exact discoverable entry.
+        # Hidden/closed metadata cannot tell whether a legacy draft is empty:
+        # the caller must preserve it before this explicitly requested command.
+        shutil.copytree(previous, backup/'source', symlinks=False)
+        for name, path in [('shell.json', plugins.parent/'shell.json'), ('menu.jsonc', plugins.parent/'extensions/omarchy-menu.jsonc')]:
+            if path.is_file(): shutil.copy2(path, backup/name)
+        atomic(backup/'metadata.json', json.dumps(dict(entry=previous_name, original_link=os.readlink(previous) if previous.is_symlink() else None, source=str(source), identity=identity), indent=2)+'\n')
+        retired = backup/'original-entry'
+        activated = False
+        try:
+            shutil.move(str(previous), str(retired))
+            destination.symlink_to(source, target_is_directory=True)
+            activated = True
+            shell('shell', 'rescanPlugins')
+            ready()
+            atomic(receipt, json.dumps(dict(entry=destination.name, source=str(source), plugins=str(plugins), backup=str(backup)), indent=2)+'\n')
+        except BaseException:
+            if activated: destination.unlink()
+            # Restore byte-exact frozen sources under the original scan pathname.
+            # The original entry and its metadata remain in the durable backup.
+            if not previous.exists() and not previous.is_symlink(): previous.symlink_to(backup/'source', target_is_directory=True)
+            try: shell('shell', 'rescanPlugins')
+            except (OSError, subprocess.SubprocessError): pass
+            # A previous managed receipt must track the frozen rollback target.
+            if prior:
+                prior['source'] = str(backup/'source')
+                prior['backup'] = str(backup)
+                atomic(receipt, json.dumps(prior, indent=2)+'\n')
+            print('Omarchy rollback source '+str(backup/'source')+'; verify restored public status.', file=sys.stderr)
+            raise
+        print('Omarchy backend ready '+identity+'; backup '+str(backup))
+
 def configure(args):
     check_unit_ownership()
     for name in NAMES:
@@ -145,11 +227,35 @@ def configure(args):
     units(config)
     print('Configured; restart services to apply. Existing queues and receipts retained.')
 
+def direct_origin(env):
+    """Best-effort native return metadata; never inspect source text or clipboard."""
+    try:
+        result = subprocess.run(['hyprctl', 'activewindow', '-j'], capture_output=True, timeout=1, check=True)
+        window = json.loads(result.stdout)
+        if not isinstance(window, dict): return []
+        address, pid = window.get('address'), window.get('pid')
+        if not isinstance(address, str) or not re.fullmatch(r'0x[0-9a-fA-F]{1,16}', address): return []
+        if type(pid) is not int or not 0 < pid <= 2147483647: return []
+        directory = Path(env.get('IDEA_CAPTURE_STATE_DIR', STATE))/'ui'
+        owner = directory/'process.pid'
+        try:
+            # Only application-owned private metadata may identify the queue UI.
+            d, p = directory.lstat(), owner.lstat()
+            if stat.S_ISDIR(d.st_mode) and stat.S_IMODE(d.st_mode) == 0o700 and d.st_uid == os.getuid() and stat.S_ISREG(p.st_mode) and stat.S_IMODE(p.st_mode) == 0o600 and p.st_uid == os.getuid():
+                with owner.open('rb') as stream:
+                    if stream.read(12).strip() == str(pid).encode(): return []
+        except OSError: pass
+        return ['--return-window', address, '--return-pid', str(pid)]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
 def launch(name, args):
     env = dict(os.environ)
     if (CONFIG/'stage1.json').exists(): env.update(settings())
     release = Path(__file__).resolve().parents[1]
     if name == 'idea-capture':
+        if '--capture' in args and not any(flag in args for flag in ['--return-window', '--return-pid', '--service', '--backend', '--source-stdin']):
+            args = [*args, *direct_origin(env)]
         if '--backend' in args:
             temp = Path(env['IDEA_CAPTURE_BACKEND_STATE_DIR'])/'tmp'
             env['JAVA_TOOL_OPTIONS'] = env.get('JAVA_TOOL_OPTIONS','')+' -Djava.io.tmpdir='+str(temp)
@@ -165,11 +271,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
     p = sub.add_parser('install'); p.add_argument('--package',type=Path,default=Path(__file__).resolve().parents[1])
+    p = sub.add_parser('omarchy-cutover'); p.add_argument('--package',type=Path,default=DATA/'current'); p.add_argument('--plugins-dir',type=Path,default=HOME/'.config/omarchy/plugins'); p.add_argument('--previous-entry'); p.add_argument('--timeout',type=float,default=10)
     p = sub.add_parser('configure'); p.add_argument('--vault',type=Path,required=True); p.add_argument('--inbox',type=Path,required=True); p.add_argument('--backend-url'); p.add_argument('--port',type=int,default=18080)
     for action in ['start','stop','restart','status','logs','uninstall']: sub.add_parser(action)
     args = parser.parse_args()
     if args.action=='install': install(args.package)
     elif args.action=='configure': configure(args)
+    elif args.action=='omarchy-cutover': omarchy_cutover(args)
     elif args.action=='start':
         settings(); systemctl('daemon-reload'); systemctl('enable','--now',*NAMES)
     elif args.action=='uninstall':

@@ -2,7 +2,19 @@
   "idea-capture": {
     "icon": "󰎞",
     "label": "Idea Capture",
-    "description": "Save a thought to Inbox for later review",
-    "action": "omarchy-shell shell summon eugene.daily-capture \"{\\\"date\\\":\\\"$(date +%F)\\\"}\""
+    "description": "Capture source material or a thought",
+    "action": "idea-capture --capture"
+  },
+  "idea-capture-chromium": {
+    "icon": "󰎞",
+    "label": "Capture copied Chromium selection",
+    "description": "Copy the selected passage in Chromium immediately before capture",
+    "action": "idea-capture-chromium"
+  },
+  "idea-capture-queue": {
+    "icon": "󰎞",
+    "label": "Idea Capture queue",
+    "description": "Inspect pending captures and delivery errors",
+    "action": "idea-capture"
   }
 }

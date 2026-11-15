@@ -2,6 +2,7 @@
 """Installation failure/retention at real command and packaged-process seams."""
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -18,6 +19,15 @@ with tempfile.TemporaryDirectory(prefix="idea-capture-install-") as tmp:
     assert result.returncode == 0, result.stderr.decode()
     current = home/"data/idea-capture/current"
     before = current.resolve()
+    plugin = current/'sources/omarchy-plugin'
+    assert json.loads((plugin/'manifest.json').read_text())['id'] == 'eugene.daily-capture'
+    assert (plugin/'Capture.qml').read_bytes() == (root/'apps/omarchy/Capture.qml').read_bytes()
+    assert not (plugin/'capture.py').exists()
+    corrupt = home/'corrupt-plugin'
+    shutil.copytree(package, corrupt)
+    (corrupt/'sources/omarchy-plugin/manifest.json').write_text('{}')
+    assert install(corrupt).returncode != 0
+    assert current.resolve() == before
     subprocess.run([sys.executable, str(root/"scripts/check-local-save.py"), str(home/"bin/idea-capture")], env=env, check=True)
     result = install(package)
     assert result.returncode == 0, result.stderr.decode()
