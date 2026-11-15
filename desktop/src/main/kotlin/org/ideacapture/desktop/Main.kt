@@ -67,6 +67,11 @@ private class ServiceClient {
             && saved.captureId == input.captureId && saved.capturedAt == input.capturedAt) { "Local save identity differs" }
         return saved
     }
+    fun retry(item: QueuedCapture) {
+        val response = request("POST", "/v1/captures/${item.capture.id}/retry")
+        if(response.statusCode() != 200) throw QueueDecisionFailure(runCatching { Json.decodeFromString<ServiceError>(response.body()).error }
+            .getOrDefault("Retry could not be scheduled. Restore the client service/storage; the capture is retained."))
+    }
     fun resolve(item: QueuedCapture, action: String) {
         val decision = ResolveUncertainty(inputFingerprint(item.capture.command()), requireNotNull(item.uncertaintyToken), action)
         val response = request("POST", "/v1/captures/${item.capture.id}/resolution", Json.encodeToString(decision))
@@ -167,7 +172,18 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
                     }, onDismiss = { if (captureEntry) onExit() else form = false })
             } else {
                 QueueScreen(queue, queueError ?: resolutionError, onNewCapture = { form = true; error = null },
-                    resolvingIds = resolvingIds, onResolve = { item, action ->
+                    resolvingIds = resolvingIds, onRetry = { item ->
+                        resolutionError = null
+                        resolvingIds = resolvingIds + item.capture.id
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { client.retry(item) }
+                                queue = withContext(Dispatchers.IO) { client.queue() }
+                            } catch (failure: QueueDecisionFailure) { resolutionError = failure.reason }
+                            catch (_: Exception) { resolutionError = "Retry could not be confirmed. Restore the client service; the capture is retained." }
+                            finally { resolvingIds = resolvingIds - item.capture.id }
+                        }
+                    }, onResolve = { item, action ->
                         resolutionError = null
                         resolvingIds = resolvingIds + item.capture.id
                         scope.launch {

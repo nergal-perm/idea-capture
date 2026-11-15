@@ -97,8 +97,11 @@ fun runBackend(checkpoint: (String) -> Unit = {}, configureStorage: (SQLiteConne
 }
 
 private class BackendStore(path: Path, private val vault: Path, private val inbox: Path, private val checkpoint: (String) -> Unit, configureStorage: (SQLiteConnection) -> Unit) : AutoCloseable {
+    private val publicationProblems = mutableSetOf<String>()
     private val db: SQLiteConnection = BundledSQLiteDriver().open(path.toString())
     private val gate = Any()
+    private val inFlight = mutableSetOf<String>()
+    private val publishers = Executors.newCachedThreadPool()
     init {
         db.execSQL("PRAGMA journal_mode=WAL"); db.execSQL("PRAGMA synchronous=FULL")
         val version = db.prepare("PRAGMA user_version").use { it.step(); it.getLong(0) }
@@ -169,9 +172,10 @@ private class BackendStore(path: Path, private val vault: Path, private val inbo
             it.bindText(1, id)
             if (it.step()) {
                 val state = it.getText(1)
+                if(state != "publishing") publicationProblems.remove(id)
                 DeliveryStatus(captureId=id, fingerprint=it.getText(0), state=state,
                     uncertaintyToken=if (state == "uncertain") it.getText(2) else null,
-                    reason=if (state == "uncertain") "Publication could not be established after an interruption. Confirm prior delivery or explicitly authorize another publication." else null)
+                    reason=if (state == "uncertain") "Publication could not be established after an interruption. Confirm prior delivery or explicitly authorize another publication." else if (id in publicationProblems) "Backend storage could not record publication outcome. Delivery is unconfirmed; automatic republication is blocked. Repair backend space, access or storage and restart the backend to recover evidence. Then Retry checks status; do not remove capture data." else null)
             } else null
         }
     }
@@ -216,10 +220,19 @@ private class BackendStore(path: Path, private val vault: Path, private val inbo
     fun process() {
         val pending = synchronized(gate) {
             db.prepare("SELECT description FROM captures WHERE state='accepted' ORDER BY rowid").use {
-                buildList { while(it.step()) add(Json.decodeFromString<CaptureDescription>(it.getText(0))) }
+                buildList { while(it.step()) {
+                    val capture = Json.decodeFromString<CaptureDescription>(it.getText(0))
+                    if(inFlight.add(capture.id)) add(capture)
+                } }
             }
         }
-        for (capture in pending) runCatching { publish(capture) }
+        for (capture in pending) {
+            publishers.submit {
+                try { publish(capture) }
+                catch (_: Exception) { /* Retain accepted or blocked outcome for the next opportunity. */ }
+                finally { synchronized(gate) { inFlight.remove(capture.id) } }
+            }
+        }
         synchronized(gate) { cleanup() }
     }
     private fun directorySync() = FileChannel.open(inbox, StandardOpenOption.READ).use { it.force(true) }
@@ -298,6 +311,7 @@ private class BackendStore(path: Path, private val vault: Path, private val inbo
             checkpoint("receipt_committed")
         } catch (failure: Exception) {
             if (crossed) synchronized(gate) {
+                publicationProblems.add(c.id)
                 runCatching { tx { db.prepare("UPDATE captures SET state='uncertain' WHERE id=? AND state='publishing'").use { it.bindText(1,c.id); it.step() } } }
             }
             throw failure
@@ -310,10 +324,15 @@ private class BackendStore(path: Path, private val vault: Path, private val inbo
             for (path in files) {
                 // Capture IDs retain every accepted UUID spelling; only the generated attempt has fixed width.
                 val match = Regex("^\\.idea-capture-(.+)-([a-f0-9-]{36})\\.tmp$").matchEntire(path.fileName.toString()) ?: continue
+                if (match.groupValues[1] in inFlight) continue
                 val state = status(match.groupValues[1])?.state
                 if (state == "delivered" || state == "accepted") runCatching { Files.deleteIfExists(path); directorySync() }
             }
         }
     }
-    override fun close() = db.close()
+    override fun close() {
+        publishers.shutdownNow()
+        publishers.awaitTermination(10, TimeUnit.SECONDS)
+        synchronized(gate) { db.close() }
+    }
 }
