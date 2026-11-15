@@ -47,6 +47,7 @@ with tempfile.TemporaryDirectory(prefix='idea-capture-form-recovery-') as tmp:
         ui=form(t,control,'ambiguousSaveRetainsTheEntireImmutableCapture')
         wait_for(control/'ready-to-save',ui)
         service.checkpoint();before=service.queue();assert len(before)==2
+        wait_for(control/'dismissed-while-saving',ui)
         service.stop(kill=True);wait_for(control/'immutable-observed',ui)
         service.start();(control/'repaired').touch();finish(ui)
         assert service.queue()==before

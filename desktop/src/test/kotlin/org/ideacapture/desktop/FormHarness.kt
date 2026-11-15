@@ -20,6 +20,29 @@ class FormHarness {
             throw failure
         }
     }
+    @Test fun dismissedDraftResumesAndIncomingSourceNeedsExplicitReplacement() {
+        val entries = kotlinx.coroutines.channels.Channel<UiEntry>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        ui.setContent { CaptureApp(true, receivedSource(), onExit = { exited = true }, entries = entries) }
+        enter("Your own comment", "Retained thought Ω")
+        category("idea")
+        ui.onNodeWithText("Dismiss").performClick()
+        ui.runOnIdle { entries.trySend(UiEntry(capture = true)) }
+        field("Your own comment").assertTextContains("Retained thought Ω")
+        ui.onNodeWithText("Category: idea").performScrollTo().assertExists()
+        ui.runOnIdle { entries.trySend(UiEntry(capture = true, source = SourceMaterial("Incoming second source"))) }
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Replace unsaved draft?").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Return to existing draft").performClick()
+        field("Source material").assertTextContains("  Immutable received source Ω\n  ")
+        field("Your own comment").assertTextContains("Retained thought Ω")
+        ui.runOnIdle { entries.trySend(UiEntry(capture = true, source = SourceMaterial("Incoming second source"))) }
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Discard draft and replace").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Discard draft and replace").performClick()
+        field("Source material").assertTextContains("Incoming second source")
+        field("Your own comment").assertTextEquals("", "Your own comment")
+        ui.onNodeWithText("Category: none").performScrollTo().assertExists()
+        exited = false
+        save()
+    }
     @Test fun sourceOnlyCaptureTravelsThroughTheActualForm() {
         ui.setContent { CaptureApp(true, onExit = { exited = true }) }
         enter("Source material", "  Цитата 🐈\nnext line\n  ")
@@ -102,13 +125,26 @@ class FormHarness {
         save()
     }
     @Test fun ambiguousSaveRetainsTheEntireImmutableCapture() {
-        ui.setContent { CaptureApp(true, receivedSource(), onExit = { exited = true }) }
+        val entries = kotlinx.coroutines.channels.Channel<UiEntry>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        ui.setContent { CaptureApp(true, receivedSource(), onExit = { exited = true }, entries = entries) }
         enter("Your own comment", "  Immutable author comment\n  ")
         category("fact")
         java.nio.file.Files.writeString(java.nio.file.Path.of(System.getenv("TEST_FORM_CONTROL")).resolve("ready-to-save"), "ready")
         ui.onNodeWithText("Save").performClick()
+        ui.onNodeWithText("Saving…").assertExists()
+        ui.onNodeWithText("Dismiss").performClick()
+        exited = false
+        java.nio.file.Files.writeString(java.nio.file.Path.of(System.getenv("TEST_FORM_CONTROL")).resolve("dismissed-while-saving"), "observed")
         ui.waitUntil(15000) { ui.onAllNodes(hasText("Save outcome is unknown", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         listOf("Source material", "Title", "Link", "Application", "Filename", "Your own comment").forEach { ui.onNodeWithText(it).assertIsNotEnabled() }
+        ui.onNodeWithText("Category: fact").assertIsNotEnabled()
+        ui.onNodeWithText("Dismiss").performClick()
+        exited = false
+        ui.runOnIdle { entries.trySend(UiEntry(capture = true)) }
+        ui.runOnIdle { entries.trySend(UiEntry(capture = true, source = SourceMaterial("Must never overwrite unresolved Save"))) }
+        ui.waitUntil(5000) { ui.onAllNodesWithText("Replace unsaved draft?").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Discard draft and replace").assertIsNotEnabled()
+        ui.onNodeWithText("Return to existing draft").performClick()
         ui.onNodeWithText("Category: fact").assertIsNotEnabled()
         signalAndAwaitRepair("immutable-observed")
         ui.onNodeWithText("Retry save").performClick()

@@ -18,6 +18,7 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -25,6 +26,8 @@ import org.ideacapture.*
 import org.ideacapture.ui.*
 import org.ideacapture.service.runService
 import org.ideacapture.service.stateDirectory
+
+data class UiEntry(val capture: Boolean = false, val source: SourceMaterial? = null, val returnWindow: String? = null, val returnPid: Int? = null) { companion object }
 
 private class QueueDecisionFailure(val reason: String) : Exception()
 
@@ -84,24 +87,52 @@ fun main(args: Array<String>) {
     if ("--service" in args) { runService(); return }
     val initialSource = try {
         if ("--source-stdin" in args) Json.decodeFromString<SourceMaterial>(System.`in`.readBytes().toString(Charsets.UTF_8)) else SourceMaterial()
-    } catch (_: Exception) { System.err.println("Cannot read source input. No capture was saved."); return }
+    } catch (_: Exception) { System.err.println("Cannot read source input. No capture was saved."); kotlin.system.exitProcess(2) }
     fun option(name: String): String? = args.indexOf(name).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
-    val origin = try {
+    try {
         if ("--return-window" in args || "--return-pid" in args) OriginWindow(requireNotNull(option("--return-window")), requireNotNull(option("--return-pid")).toInt()) else null
-    } catch (_: Exception) { System.err.println("Invalid source return address. No capture was saved."); return }
+    } catch (_: Exception) { System.err.println("Invalid source return address. No capture was saved."); kotlin.system.exitProcess(2) }
+    if ("--ui-owner" !in args) { launchUiOwner(args, initialSource); return }
     val captureEntry = "--capture" in args || "--source-stdin" in args
-    application {
-        Window(onCloseRequest = ::exitApplication, title = "Idea Capture") {
-            LaunchedEffect(Unit) { window.minimumSize = java.awt.Dimension(640, 720) }
-            CaptureApp(captureEntry, initialSource, onExit = { origin?.restore(); exitApplication() })
+    val entry = UiEntry(captureEntry, initialSource.takeIf { "--source-stdin" in args }, option("--return-window"), option("--return-pid")?.toInt())
+    val owner = try { UiOwner.open(entry) } catch (_: Exception) {
+        System.err.println("Cannot open or contact the UI owner. Restart the UI application; no incoming capture was saved."); kotlin.system.exitProcess(2)
+    } ?: run { println(UI_READY); return }
+    owner.use {
+        application {
+            var visible by remember { mutableStateOf(true) }
+            var captureMode by remember { mutableStateOf(captureEntry) }
+            var windowError by remember { mutableStateOf<String?>(null) }
+            val captureWindow = remember { CaptureWindow() }
+            Window(visible = visible, onCloseRequest = { visible = false }, title = "Idea Capture") {
+                LaunchedEffect(Unit) { window.minimumSize = java.awt.Dimension(360, 320); println(UI_READY) }
+                LaunchedEffect(visible, captureMode) {
+                    if (visible) {
+                        val prepared = withContext(Dispatchers.IO) { captureWindow.update(captureMode) }
+                        windowError = if (!prepared && captureMode) "Cannot prepare the capture window. Resize this window to keep your comment visible." else null
+                    }
+                }
+                CaptureApp(captureEntry, initialSource, onExit = { visible = false }, entries = owner.entries,
+                    initialEntry = entry, onReturn = { caller ->
+                        visible = false
+                        if (caller?.returnWindow != null && caller.returnPid != null) OriginWindow(caller.returnWindow, caller.returnPid).restore()
+                    }, onQuit = ::exitApplication,
+                    onShow = { visible = true; window.toFront(); window.requestFocus() },
+                    onCaptureMode = { captureMode = it }, platformError = windowError)
+            }
         }
     }
 }
 
 @Composable
-fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMaterial(), onExit: () -> Unit) {
+fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMaterial(), onExit: () -> Unit, entries: kotlinx.coroutines.channels.ReceiveChannel<UiEntry>? = null,
+    initialEntry: UiEntry = UiEntry(captureEntry, initialSource), onReturn: (UiEntry?) -> Unit = { onExit() },
+    onQuit: (() -> Unit)? = null, onShow: () -> Unit = {}, onCaptureMode: (Boolean) -> Unit = {}, platformError: String? = null) {
     val client = remember { ServiceClient() }
     val scope = rememberCoroutineScope()
+    var returnEntry by remember { mutableStateOf<UiEntry?>(initialEntry.takeIf { captureEntry }) }
+    var incoming by remember { mutableStateOf<UiEntry?>(null) }
+    var draftGeneration by remember { mutableStateOf(0) }
     var form by remember { mutableStateOf(captureEntry) }
     var source by remember { mutableStateOf(initialSource) }
     var category by remember { mutableStateOf<String?>(null) }
@@ -115,7 +146,25 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
     var queueError by remember { mutableStateOf<String?>(null) }
     var resolutionError by remember { mutableStateOf<String?>(null) }
     var resolvingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    fun hasDraft() = source != SourceMaterial() || comment.isNotEmpty() || category != null || submission != null
+    fun accept(entry: UiEntry) {
+        source = entry.source ?: SourceMaterial(); comment = ""; category = null
+        error = null; message = null; command = null; submission = null
+        returnEntry = entry; draftGeneration++; form = true
+    }
+    LaunchedEffect(entries) {
+        if (entries != null) for (entry in entries) {
+            // Do not let a later launch replace an incoming offer or a save's return destination.
+            snapshotFlow { incoming == null && !submitting && message == null }.first { it }
+            onShow()
+            if (!entry.capture) form = false
+            else if (entry.source != null && hasDraft()) { incoming = entry; form = true }
+            else if (hasDraft()) form = true
+            else accept(entry)
+        }
+    }
     LaunchedEffect(form) {
+        onCaptureMode(form)
         while (!form) {
             try {
                 queue = withContext(Dispatchers.IO) { client.queue() }
@@ -128,9 +177,10 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
     MaterialTheme {
         Surface(Modifier.fillMaxSize()) {
             if (form) {
-                CaptureForm(source, comment, category, !submitting && submission == null, submitting, submission != null, error, message,
+                key(draftGeneration) { CaptureForm(source, comment, category, !submitting && submission == null, submitting, submission != null, error ?: platformError, message,
                     onSource = { if (submission == null) source = it }, onComment = { if (submission == null) comment = it },
-                    onCategory = { if (submission == null) category = it }, onSave = {
+                    onCategory = { if (submission == null) category = it }, onSave = save@ {
+                        if (submitting || message != null) return@save
 
                         if (runCatching { validateText(SaveComment(comment = comment, source = source, category = category, captureId = "", capturedAt = "")) }.isFailure) { error = "Enter source material, a valid source link or a comment" }
                         else {
@@ -147,8 +197,9 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
                                     scope.launch(Dispatchers.IO) { runCatching { client.account(saved) } }
                                     message = "Saved on this device"
                                     delay(900)
-                                    comment = ""; submission = null; message = null
-                                    if (captureEntry) onExit() else form = false
+                                    message = null
+                                    if (returnEntry == null) form = false else onReturn(returnEntry)
+                                    returnEntry = null
                                 } catch (failure: SaveNotStarted) {
                                     // A recovery outage cannot erase the identity of an earlier ambiguous PUT.
                                     if (!recovering) { submission = null; command = null }
@@ -164,9 +215,10 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
                                 finally { submitting = false }
                             }
                         }
-                    }, onDismiss = { if (captureEntry) onExit() else form = false })
+                    }, onDismiss = { if (returnEntry != null) onReturn(returnEntry) else form = false }) }
             } else {
-                QueueScreen(queue, queueError ?: resolutionError, onNewCapture = { form = true; error = null },
+                Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) { QueueScreen(queue, queueError ?: resolutionError, onNewCapture = { form = true },
                     resolvingIds = resolvingIds, onResolve = { item, action ->
                         resolutionError = null
                         resolvingIds = resolvingIds + item.capture.id
@@ -178,8 +230,13 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
                             catch (_: Exception) { resolutionError = "Decision could not be confirmed. The complete capture is retained; restore the client service and repeat the same action." }
                             finally { resolvingIds = resolvingIds - item.capture.id }
                         }
-                    })
+                    }) }
+                onQuit?.let { quit -> TextButton(onClick = quit) { Text("Quit application (clears unsaved draft)") } }
+                }
             }
+            incoming?.let { offered -> DraftReplacementDialog(submission != null || submitting,
+                onReplace = { if (submission == null && !submitting) { accept(offered); incoming = null } },
+                onResume = { incoming = null; form = true }) }
         }
     }
 }
