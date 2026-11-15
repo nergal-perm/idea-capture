@@ -98,6 +98,7 @@ fun runBackend(checkpoint: (String) -> Unit = {}, configureStorage: (SQLiteConne
 
 private class BackendStore(path: Path, private val vault: Path, private val inbox: Path, private val checkpoint: (String) -> Unit, configureStorage: (SQLiteConnection) -> Unit) : AutoCloseable {
     private val publicationProblems = mutableSetOf<String>()
+    private val writeFailures = mutableSetOf<String>()
     private val db: SQLiteConnection = BundledSQLiteDriver().open(path.toString())
     private val gate = Any()
     private val inFlight = mutableSetOf<String>()
@@ -173,9 +174,10 @@ private class BackendStore(path: Path, private val vault: Path, private val inbo
             if (it.step()) {
                 val state = it.getText(1)
                 if(state != "publishing") publicationProblems.remove(id)
+                if(state != "accepted") writeFailures.remove(id)
                 DeliveryStatus(captureId=id, fingerprint=it.getText(0), state=state,
                     uncertaintyToken=if (state == "uncertain") it.getText(2) else null,
-                    reason=if (state == "uncertain") "Publication could not be established after an interruption. Confirm prior delivery or explicitly authorize another publication." else if (id in publicationProblems) "Backend storage could not record publication outcome. Delivery is unconfirmed; automatic republication is blocked. Repair backend space, access or storage and restart the backend to recover evidence. Then Retry checks status; do not remove capture data." else null)
+                    reason=if (state == "accepted" && id in writeFailures) "Backend could not write the fleeting note. Repair Inbox access, free space or storage, then Retry. The accepted capture is retained and delivery is unconfirmed." else if (state == "uncertain") "Publication could not be established after an interruption. Confirm prior delivery or explicitly authorize another publication." else if (id in publicationProblems) "Backend storage could not record publication outcome. Delivery is unconfirmed; automatic republication is blocked. Repair backend space, access or storage and restart the backend to recover evidence. Then Retry checks status; do not remove capture data." else null)
             } else null
         }
     }
@@ -310,6 +312,7 @@ private class BackendStore(path: Path, private val vault: Path, private val inbo
             }
             checkpoint("receipt_committed")
         } catch (failure: Exception) {
+            if (!crossed) synchronized(gate) { writeFailures.add(c.id) }
             if (crossed) synchronized(gate) {
                 publicationProblems.add(c.id)
                 runCatching { tx { db.prepare("UPDATE captures SET state='uncertain' WHERE id=? AND state='publishing'").use { it.bindText(1,c.id); it.step() } } }
