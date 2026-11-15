@@ -1,0 +1,29 @@
+# Installed Linux verification — 2026-11-15
+
+The final package includes independently reviewed Stage 1 integration through `ce425bfb895e35d65b1c2f48951df03dad594ac2` (#23 Zotero and #24 desktop lifecycle), plus the Linux installer. Version `0.1.0` contains 405 regular files, including the 398-file application image and its owned Java 21.0.13 runtime. Package `manifest.json` SHA-256 is `0ff47dbca4e01015d3b0142160f0f58246faeece481adb704f5756a481aecf9b`. The application-image sorted regular-file SHA-256 manifest has digest `b2d5d252dda5d28cb934c286cf28177ff292dfeb2af49b07cc0822ae9185ccb9`. Each application manifest line is a file SHA-256, two spaces, relative POSIX path and newline. The app configuration uses relative `$APPDIR` classpaths.
+
+The target-platform build passed `:desktop:createDistributable` (26 tasks). `scripts/package-linux.py` requires both source helpers and the final Zotero assets before replacing its output. The shipped Zotero XPI is version 0.1.3 with only `manifest.json` and `bootstrap.js` at its root. The Omarchy menu asset is included but remains unapplied; the legacy plugin/menu and `config.toml` are preserved.
+
+| Boundary | Actual observed outcome |
+| --- | --- |
+| Installed launcher/owned runtime | `check-installed-release.py` passed with `JAVA_HOME=/no-system-java`: authenticated durable capture/restart, literal Unicode text/time, replay, distinct saves and a competing process. Both real installed services subsequently mapped `lib/runtime/lib/server/libjvm.so` from their immutable installed release. |
+| Real user supervision | `check-installed-services.py` used isolated explicit XDG config/data/state/bin directories with HOME unchanged, linked only previously absent exact units into the runtime user manager, enabled them under `default.target` and removed those links afterward. Distinct UID1000 client/backend processes recovered after actual SIGKILL. Both ran without DISPLAY, WAYLAND_DISPLAY or XAUTHORITY. |
+| UI independence/replacement | The actual installed public launcher returned after accepting an empty fixture queue. Its real POSIX owner lock refused installation without changing either service PID. Terminating only that exact synthetic UI owner left both services and authenticated queue access intact. No keyboard, clipboard, real draft or unrelated process was touched. |
+| Installer failure | An invalid package left the prior active client PID and its three accepted offline captures unchanged. Package validation precedes service interruption and release selection. |
+| Same-version reinstall | With the backend stopped, three captures were durably accepted. Both components stopped, then the same package reinstalled without changing stopped SQLite DB/WAL/SHM bytes. After restart and public Retry, each capture produced exactly one matching note and the local queue emptied. An earlier delivered capture whose note was deleted reconciled through its retained permanent receipt without recreation. |
+| Uninstall/restore | Uninstall retained private configuration, an accepted pending capture, client storage and backend receipts. The management script and package from the retained immutable release restored the service without a checkout/build or original package directory. The pending capture delivered once; replay of the earlier deleted note still did not recreate it. |
+| Applicable development migrations | Real retained #15 schema1 and #16 schema2 application artifacts created accepted captures. The final installed executable migrated them to schema4, preserved their complete descriptions across restart, and refused an unsupported version999 fixture. Repairing only synthetic version metadata restored the same public accepted captures. No SQLite sidecars or accepted data were deleted. |
+
+The actual owner installation completed at approximately 21:31 +04:00. `idea-capture-client.service` PID277482 and `idea-capture-backend.service` PID277481 were independently enabled/active, UID1000, headless and using the owned JVM. Their persistent links target the user manager's `default.target`; no UI process was started. The backend had `ProtectSystem=strict`, configured writable Inbox/backend-state paths, and `NoNewPrivileges=yes`. Authenticated client queue access returned an empty queue; the loopback backend returned its expected unknown-capture404. PIDs are observations, not stable identifiers.
+
+Actual configuration points to the owner's existing vault/Inbox and its normal future HTTPS8443 endpoint. It contains no fixture CA, synthetic trust store, fixture home/cache or deleted fixture paths. The original `config.toml` content hash and complete Tailscale Serve configuration matched their preinstallation snapshots; no Serve mapping, existing443 listener, global infrastructure, sleep, unlock, plugin or legacy menu change occurred. Configuration and delivery state are outside replaceable releases.
+
+A fresh-login cycle has not been observed. Enabling `default.target` links and starting headlessly in the existing login proves wiring and current operation only. The remaining owner-controlled observation is an ordinary logout/login followed, before requesting UI, by:
+
+```sh
+systemctl --user is-enabled idea-capture-client.service idea-capture-backend.service
+systemctl --user is-active idea-capture-client.service idea-capture-backend.service
+systemctl --user show -p MainPID -p ActiveState -p SubState idea-capture-client.service idea-capture-backend.service
+```
+
+No logout/reboot was performed, and no before-login availability or changed sleep/unlock behavior is claimed. No previous installed release version upgrade occurred; actual development-schema migration and same-version reinstall are the observed scenarios. Full deployed HTTPS/tailnet/write-boundary acceptance remains #26; final source-app cutover, owner practical acceptance and workflow review remain later gates. No physical power-loss or storage-loss restoration claim is made.
