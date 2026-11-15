@@ -31,7 +31,7 @@ fun stateDirectory(): Path = System.getenv("IDEA_CAPTURE_STATE_DIR")?.let(Path::
 
 fun main() = runService()
 
-fun inputFingerprint(input: SaveComment): String = MessageDigest.getInstance("SHA-256")
+fun inputFingerprint(input: SaveCapture): String = MessageDigest.getInstance("SHA-256")
     .digest(canonicalInput(input).toByteArray(Charsets.UTF_8))
     .joinToString("") { "%02x".format(it) }
 
@@ -164,7 +164,7 @@ fun runService(beforeCommit: () -> Unit = {}, afterCommit: () -> Unit = {},
                     }
                     put("/v1/submissions/{requestId}") {
                         val requestId = call.parameters["requestId"]!!
-                        val input = try { call.receive<SaveComment>() } catch (_: Exception) {
+                        val input = try { call.receive<SaveCapture>() } catch (_: Exception) {
                             call.respond(HttpStatusCode.BadRequest, ServiceError("Invalid save description")); return@put
                         }
                         try { UUID.fromString(requestId) } catch (_: IllegalArgumentException) {

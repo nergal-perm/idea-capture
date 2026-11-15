@@ -7,7 +7,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /** Platform fault ports are inert in production; assertions use the public service. */
-class SqliteQueue(path: String, private val fingerprint: (SaveComment) -> String,
+class SqliteQueue(path: String, private val fingerprint: (SaveCapture) -> String,
     private val beforeCommit: () -> Unit = {}, configure: (SQLiteConnection) -> Unit = {}, beforeSchemaCommit: () -> Unit = {},
     private val beforeCleanupCommit: () -> Unit = {}, private val beforeResolutionCommit: () -> Unit = {}) : LocalQueue {
     private val db: SQLiteConnection = BundledSQLiteDriver().open(path)

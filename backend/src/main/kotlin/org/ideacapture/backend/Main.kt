@@ -28,7 +28,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.ideacapture.*
 
-fun fingerprint(input: SaveComment): String = digest(canonicalInput(input).toByteArray(Charsets.UTF_8))
+fun fingerprint(input: SaveCapture): String = digest(canonicalInput(input).toByteArray(Charsets.UTF_8))
 private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
 /** Inert production checkpoint port; deterministic faults live in test launchers only. */
@@ -257,6 +257,13 @@ private class BackendStore(path: Path, private val vault: Path, private val inbo
     }
     private fun render(c: CaptureDescription, noteId: String, attempt: String): ByteArray {
         fun quoted(s: String) = Json.encodeToString(s)
+        // Treat every captured field as literal text, including Markdown delimiters.
+        // A longer fence cannot be closed by any run inside that field. Keep the
+        // original bytes between framing newlines; never trim or escape the input.
+        fun StringBuilder.literal(value: String) {
+            val fence = "~".repeat(maxOf(3, (Regex("~+").findAll(value).maxOfOrNull { it.value.length } ?: 0) + 1))
+            append(fence).append('\n').append(value).append('\n').append(fence).append('\n')
+        }
         val note = buildString {
             append("---\nid: ").append(quoted(noteId)).append("\ntype: inbox_note\nprocessingStatus: unprocessed\n")
             append("captureId: ").append(quoted(c.id)).append("\ncaptureAttempt: ").append(quoted(attempt))
@@ -264,15 +271,15 @@ private class BackendStore(path: Path, private val vault: Path, private val inbo
             c.category?.let { append("category: ").append(quoted(it)).append('\n') }
             append("---\n")
             c.source?.let { source ->
-                append("\n## Source material\n\n").append(source.text)
+                append("\n## Source material\n\n"); literal(source.text)
                 source.context?.let { context ->
                     append("\n\n## Source context\n")
                     for ((label, value) in listOf("Title" to context.title,"URL" to context.url,"Application" to context.application,"Filename" to context.filename)) value?.let {
-                        append("\n### ").append(label).append(" (").append(it.provenance).append(")\n\n").append(it.value).append('\n')
+                        append("\n### ").append(label).append(" (").append(it.provenance).append(")\n\n"); literal(it.value)
                     }
                 }
             }
-            if (c.comment.isNotEmpty()) append("\n\n## Comment\n\n").append(c.comment)
+            if (c.comment.isNotEmpty()) { append("\n\n## Comment\n\n"); literal(c.comment) }
         }
         return note.toByteArray(Charsets.UTF_8)
     }
