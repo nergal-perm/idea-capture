@@ -4,8 +4,10 @@ dependencies {
     implementation(project(":client-service"))
     implementation(project(":backend"))
     implementation(project(":contracts"))
+    implementation(project(":shared-ui"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material)
+    testImplementation(compose.desktop.uiTestJUnit4)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
 }
 compose.desktop { application {
@@ -18,3 +20,5 @@ compose.desktop { application {
 } }
 
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+
+tasks.register("formHarnessClasspath") { dependsOn("testClasses"); doLast { file("build/form-classpath.txt").writeText(sourceSets["test"].runtimeClasspath.asPath) } }

@@ -1,0 +1,85 @@
+package org.ideacapture.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.ideacapture.*
+
+@Composable
+fun CaptureForm(source: SourceMaterial, comment: String, category: String?, editable: Boolean,
+    busy: Boolean, recovering: Boolean, error: String?, message: String?,
+    onSource: (SourceMaterial) -> Unit, onComment: (String) -> Unit, onCategory: (String?) -> Unit,
+    onSave: () -> Unit, onDismiss: () -> Unit) {
+    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("New capture", style = MaterialTheme.typography.h5)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(source.text, { onSource(source.copy(text = it)) }, Modifier.fillMaxWidth(), enabled = editable,
+                label = { Text("Source material") }, minLines = 3, maxLines = 6)
+            Text("Source context · optional", style = MaterialTheme.typography.subtitle2)
+            val context = source.context ?: SourceContext()
+            @Composable fun field(label: String, value: ContextValue?, change: (ContextValue?) -> SourceContext) {
+                Column {
+                    OutlinedTextField(value?.value ?: "", { text ->
+                        onSource(source.copy(context = change(text.takeIf { it.isNotEmpty() }?.let { ContextValue(it, "manual") })))
+                    }, Modifier.fillMaxWidth(), enabled = editable, singleLine = true, label = { Text(label) })
+                    Text(if (value?.value.isNullOrBlank()) "$label missing — optionally add it" else "$label (${value.provenance})", style = MaterialTheme.typography.caption)
+                }
+            }
+            field("Title", context.title) { context.copy(title = it) }
+            field("Link", context.url) { context.copy(url = it) }
+            field("Application", context.application) { context.copy(application = it) }
+            field("Filename", context.filename) { context.copy(filename = it) }
+            OutlinedTextField(comment, onComment, Modifier.fillMaxWidth(), enabled = editable,
+                label = { Text("Your own comment") }, minLines = 3, maxLines = 6)
+            var choosing by remember { mutableStateOf(false) }
+            Box {
+                OutlinedButton(onClick = { choosing = true }, enabled = editable) { Text("Category: ${category ?: "none"}") }
+                DropdownMenu(expanded = choosing && editable, onDismissRequest = { choosing = false }) {
+                    listOf(null, "task", "event", "fact", "emotion", "idea", "question").forEach { value ->
+                        DropdownMenuItem(onClick = { onCategory(value); choosing = false }) { Text(value ?: "No category") }
+                    }
+                }
+            }
+            Text("Category applies to the whole capture.", style = MaterialTheme.typography.caption)
+        }
+        error?.let { Text(it, color = MaterialTheme.colors.error) }
+        message?.let { Text(it) }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(enabled = !busy, onClick = onSave) { Text(if (busy) "Saving…" else if (recovering) "Retry save" else "Save") }
+            TextButton(enabled = !busy, onClick = onDismiss) { Text("Dismiss") }
+        }
+        Text("Unsaved input stays in memory only. Closing the app clears it.", style = MaterialTheme.typography.caption)
+    }
+}
+
+@Composable
+fun QueueScreen(queue: List<QueuedCapture>, error: String?, onNewCapture: () -> Unit) {
+    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Delivery queue", style = MaterialTheme.typography.h5)
+        Button(onClick = onNewCapture) { Text("New capture") }
+        error?.let { Text(it, color = MaterialTheme.colors.error) }
+        if (queue.isEmpty() && error == null) Text("No pending captures")
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(queue, key = { it.capture.id }) { item ->
+                val capture = item.capture
+                val source = capture.source
+                val hasSource = source != null && (source.text.isNotBlank() || source.context?.url != null)
+                val composition = when { hasSource && capture.comment.isNotBlank() -> "Source + comment"; hasSource -> "Source"; else -> "Comment" }
+                val label = listOfNotNull(source?.context?.title?.value, source?.text?.takeIf { it.isNotBlank() },
+                    source?.context?.url?.value, capture.comment.takeIf { it.isNotBlank() }).firstOrNull() ?: "Capture"
+                Card(Modifier.fillMaxWidth(), elevation = 2.dp) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(label.replace('\n', ' ').replace('\r', ' ').take(80))
+                        Text("${capture.capturedAt} · $composition · ${capture.category ?: "No category"} · ${item.state}", style = MaterialTheme.typography.caption)
+                    }
+                }
+            }
+        }
+    }
+}
