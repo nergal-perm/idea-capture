@@ -57,7 +57,7 @@ def units(config=None):
         if role == 'backend':
             # Refuse backend startup until concrete writable paths are configured.
             if config:
-                text += 'ProtectSystem=strict\nReadWritePaths='+quote(config['IDEA_CAPTURE_INBOX'])+' '+quote(config['IDEA_CAPTURE_BACKEND_STATE_DIR'])+'\n'
+                text += 'ProtectSystem=strict\nProtectHome=read-only\nReadOnlyPaths=/run/user\nReadWritePaths='+quote(config['IDEA_CAPTURE_INBOX'])+' '+quote(config['IDEA_CAPTURE_BACKEND_STATE_DIR'])+'\n'
             else:
                 text += 'ExecCondition=/usr/bin/test -f '+quote(CONFIG/'stage1.json')+'\n'
         text += '\n[Install]\nWantedBy=default.target\n'
