@@ -2,7 +2,7 @@
 """Representative packaged own-window capture/source return. Requires unlocked desktop.
 Only owned synthetic windows receive keyboard input. No clipboard or desktop config changes.
 First inspect the evidence screenshot, then supply verified relative hit coordinates via
-IDEA_CAPTURE_NATIVE_HITS='{"title":[100,205],"save":[64,615]}' for the measured layout.
+IDEA_CAPTURE_NATIVE_HITS with logical-relative title/Save coordinate pairs for the measured layout.
 """
 import importlib.util
 import json
