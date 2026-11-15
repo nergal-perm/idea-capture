@@ -42,6 +42,15 @@ python "$MANAGER" uninstall
 
 Uninstall disables/stops only the two owned units and removes their command/menu entry points and `current` link. It retains all releases, configuration, pending captures, SQLite sidecars and permanent receipts. Reinstall and `start` restore service using intact storage; this can be done immediately, within the one-day recovery objective. No dedicated storage-loss restoration is promised. Deliberate complete data removal is a separate owner action, never an uninstall default.
 
+If the original package directory is unavailable after uninstall, select the matching retained release and use its own management script; this does not require the repository or build tools:
+
+```sh
+ls "$HOME/.local/share/idea-capture/releases"
+CAPTURE_RELEASE="$HOME/.local/share/idea-capture/releases/0.1.0-MANIFEST_PREFIX"
+python "$CAPTURE_RELEASE/tools/manage-linux.py" install --package "$CAPTURE_RELEASE"
+python "$CAPTURE_RELEASE/tools/manage-linux.py" start
+```
+
 Previous development artifacts may contain accepted schema1/2 captures. The current client migrates through schema4 transactionally and refuses unsupported/corrupt stores without resetting them. Before changing versions, preserve an external complete copy with services stopped and retain the previous release. A first installed-release version upgrade has not yet occurred; only explicitly recorded migration fixtures and same-version reinstallation count as observed evidence.
 
 ## Verification boundaries
@@ -54,6 +63,6 @@ CAPTURE_FIXTURE="$(mktemp -d)"
 XDG_CONFIG_HOME="$CAPTURE_FIXTURE/config" XDG_DATA_HOME="$CAPTURE_FIXTURE/data" XDG_STATE_HOME="$CAPTURE_FIXTURE/state" IDEA_CAPTURE_BIN_DIR="$CAPTURE_FIXTURE/bin" python scripts/check-installed-services.py build/idea-capture-linux "$CAPTURE_FIXTURE"
 ```
 
-`IDEA_CAPTURE_CHECK_UI=1` additionally opens an empty fixture capture form, observes bounded launcher acceptance, verifies refusal to replace a live UI owner, and terminates only that exact synthetic owner before checking the independent services. Coordinate desktop focus before this check. It never terminates a real author's draft. The schema migration campaign accepts the current installed app executable followed by actual previous schema1 and schema2 executables; it verifies original accepted descriptions after migration/restart and unsupported-version refusal followed by repair of only the synthetic version fixture.
+`IDEA_CAPTURE_CHECK_UI=1` additionally opens the empty fixture queue, observes bounded launcher acceptance, verifies refusal to replace a live UI owner, and terminates only that exact synthetic owner before checking the independent services. Coordinate desktop focus before this check. It never terminates a real author's draft. The schema migration campaign accepts the current installed app executable followed by actual previous schema1 and schema2 executables; it verifies original accepted descriptions after migration/restart and unsupported-version refusal followed by repair of only the synthetic version fixture.
 
 Enabled `default.target` links and headless service startup in an existing login establish the installed startup wiring. They do not establish an observed fresh-login cycle. The pending manual observation, if not already separately recorded, is: preserve all drafts, perform an ordinary owner-controlled logout/login, then run `systemctl --user is-active idea-capture-client.service idea-capture-backend.service` before requesting UI. No automated test logs out or reboots the owner, or changes sleep/unlock behavior.

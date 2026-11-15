@@ -11,7 +11,7 @@ root = Path(__file__).resolve().parents[1]
 package = Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory(prefix="idea-capture-install-") as tmp:
     home = Path(tmp)
-    env = dict(os.environ, IDEA_CAPTURE_BIN_DIR=str(home/'bin'), XDG_CONFIG_HOME=str(home/"config"), XDG_DATA_HOME=str(home/"data"), XDG_STATE_HOME=str(home/"state"))
+    env = dict(os.environ, JAVA_HOME='/no-system-java', IDEA_CAPTURE_BIN_DIR=str(home/'bin'), XDG_CONFIG_HOME=str(home/"config"), XDG_DATA_HOME=str(home/"data"), XDG_STATE_HOME=str(home/"state"))
     def install(path):
         return subprocess.run([sys.executable, str(root/"scripts/manage-linux.py"), "install", "--package", str(path)], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     result = install(package)

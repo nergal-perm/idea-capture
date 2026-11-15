@@ -80,7 +80,7 @@ threading.Thread(target=proxy.serve_forever,daemon=True).start()
 try:
     manage('install','--package',str(package))
     manage('configure','--vault',str(vault),'--inbox',str(inbox),'--backend-url','https://localhost:'+str(proxy.server_port),'--port',str(backend_port))
-    c=json.loads(config.read_text()); c['JAVA_TOOL_OPTIONS']='-Djavax.net.ssl.trustStore='+str(fixture/'trust.p12')+' -Djavax.net.ssl.trustStorePassword=synthetic-test'; config.write_text(json.dumps(c));config.chmod(0o600)
+    c=json.loads(config.read_text()); c['JAVA_TOOL_OPTIONS']='-Djavax.net.ssl.trustStore='+str(fixture/'trust.p12')+' -Djavax.net.ssl.trustStorePassword=synthetic-test -Duser.home='+str(fixture/'java-home');c['XDG_CACHE_HOME']=str(fixture/'cache');(fixture/'java-home').mkdir();(fixture/'cache').mkdir(); config.write_text(json.dumps(c));config.chmod(0o600)
     unitdir=config.parent.parent/'systemd/user'
     ctl('--runtime','link',*[str(unitdir/name) for name in names]);ctl('daemon-reload')
     ctl('--runtime','enable','--now',*names);wait(ready,'installed client')
@@ -101,7 +101,7 @@ try:
     assert competitor.returncode!=0 and local('/v1/queue')[0]==200
     print('PASS installed competing service cannot replace the queue owner')
     if os.environ.get('IDEA_CAPTURE_CHECK_UI')=='1':
-        launched=subprocess.run([str(launcher),'--capture'],env=environment,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=40)
+        launched=subprocess.run([str(launcher)],env=environment,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=40)
         assert launched.returncode==0
         owner=wait(lambda:int((state/'ui/process.pid').read_text()),'UI owner metadata')
         actual_env=Path('/proc')/str(owner)/'environ'
@@ -159,9 +159,10 @@ try:
     assert local('/v1/submissions/'+str(uuid.uuid4()),'PUT',restored)[0]==200
     manage('stop')
     configuration=config.read_bytes()
+    retained_package=(Path(os.environ['XDG_DATA_HOME'])/'idea-capture/current').resolve()
     manage('uninstall')
     assert config.read_bytes()==configuration and (state/'queue.sqlite').exists() and (state/'backend/backend.sqlite').exists()
-    manage('install','--package',str(package))
+    subprocess.run([sys.executable,str(retained_package/'tools/manage-linux.py'),'install','--package',str(retained_package)],check=True,stdout=subprocess.DEVNULL)
     ctl('--runtime','link',*[str(unitdir/name) for name in names]);ctl('daemon-reload');ctl('--runtime','enable','--now',*names)
     wait(ready,'restored after uninstall')
     for row in local('/v1/queue')[1]:assert local('/v1/captures/'+row['capture']['id']+'/retry','POST')[0]==200
