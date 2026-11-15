@@ -59,7 +59,8 @@ fun CaptureForm(source: SourceMaterial, comment: String, category: String?, edit
 }
 
 @Composable
-fun QueueScreen(queue: List<QueuedCapture>, error: String?, onNewCapture: () -> Unit) {
+fun QueueScreen(queue: List<QueuedCapture>, error: String?, onNewCapture: () -> Unit,
+    onResolve: (QueuedCapture, String) -> Unit, resolvingIds: Set<String> = emptySet()) {
     Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Delivery queue", style = MaterialTheme.typography.h5)
         Button(onClick = onNewCapture) { Text("New capture") }
@@ -77,6 +78,15 @@ fun QueueScreen(queue: List<QueuedCapture>, error: String?, onNewCapture: () -> 
                     Column(Modifier.padding(12.dp)) {
                         Text(label.replace('\n', ' ').replace('\r', ' ').take(80))
                         Text("${capture.capturedAt} · $composition · ${capture.category ?: "No category"} · ${item.state}", style = MaterialTheme.typography.caption)
+                        if (item.state == "uncertain") {
+                            Text("Uncertain delivery", style = MaterialTheme.typography.subtitle2)
+                            item.reason?.let { Text(it) }
+                            if (item.resolution != null) Text("Decision saved on this device; waiting for the backend.")
+                            val enabled = item.uncertaintyToken != null && item.resolution == null && capture.id !in resolvingIds
+                            Button(enabled = enabled, onClick = { onResolve(item, "confirm_prior_delivery") }) { Text("Confirm prior delivery") }
+                            OutlinedButton(enabled = enabled, onClick = { onResolve(item, "authorize_new_attempt") }) { Text("Authorize another publication") }
+                        }
+
                     }
                 }
             }

@@ -51,14 +51,14 @@ private fun saveFailure(failure: Throwable, knownNotCommitted: Boolean): Service
 }
 
 fun runService(beforeCommit: () -> Unit = {}, afterCommit: () -> Unit = {},
-    configureStorage: (SQLiteConnection) -> Unit = {}, beforeSchemaCommit: () -> Unit = {}, observeFailure: (Exception) -> Unit = {}, afterAccount: () -> Unit = {}, beforeCleanupCommit: () -> Unit = {}) {
+    configureStorage: (SQLiteConnection) -> Unit = {}, beforeSchemaCommit: () -> Unit = {}, observeFailure: (Exception) -> Unit = {}, afterAccount: () -> Unit = {}, beforeCleanupCommit: () -> Unit = {}, beforeResolutionCommit: () -> Unit = {}, afterResolutionCommit: () -> Unit = {}) {
     val state = stateDirectory()
     Files.createDirectories(state)
     Files.setPosixFilePermissions(state, PosixFilePermissions.fromString("rwx------"))
     FileChannel.open(state.resolve("owner.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
         val lock = channel.tryLock() ?: error("Client service already owns this queue")
         lock.use {
-            val queue = SqliteQueue(state.resolve("queue.sqlite").toString(), ::inputFingerprint, beforeCommit, configureStorage, beforeSchemaCommit, beforeCleanupCommit)
+            val queue = SqliteQueue(state.resolve("queue.sqlite").toString(), ::inputFingerprint, beforeCommit, configureStorage, beforeSchemaCommit, beforeCleanupCommit, beforeResolutionCommit)
             val captures = LocalCaptures(queue, ::inputFingerprint) { input ->
                 UUID.fromString(input.captureId)
                 val now = OffsetDateTime.parse(input.capturedAt)
@@ -83,6 +83,17 @@ fun runService(beforeCommit: () -> Unit = {}, afterCommit: () -> Unit = {},
                     }
                 }
                 routing {
+                    post("/v1/captures/{id}/resolution") {
+                        try {
+                            val decision = call.receive<ResolveUncertainty>()
+                            synchronized(gate) { queue.requestResolution(call.parameters["id"]!!, decision) }
+                            afterResolutionCommit()
+                            call.respond(mapOf("status" to "decision_saved"))
+                        } catch (_: ResolutionConflict) { call.respond(HttpStatusCode.Conflict, ServiceError("This uncertainty decision no longer applies. Refresh the queue.", "resolution_conflict")) }
+                        catch (_: CaptureConflict) { call.respond(HttpStatusCode.Conflict, ServiceError("Capture fingerprint differs", "identity_conflict")) }
+                        catch (_: IllegalArgumentException) { call.respond(HttpStatusCode.BadRequest, ServiceError("Invalid uncertainty decision", "invalid_resolution")) }
+                        catch (_: Exception) { call.respond(HttpStatusCode.ServiceUnavailable, ServiceError("Decision could not be saved. The complete capture is retained.", "storage_unavailable")) }
+                    }
                     get("/v1/queue") { call.respond(synchronized(gate) { queue.pending() }) }
                     get("/v1/submissions/{requestId}") {
                         val saved = synchronized(gate) { queue.submission(call.parameters["requestId"]!!) }
