@@ -271,11 +271,17 @@ private class BackendStore(path: Path, private val vault: Path, private val inbo
             c.category?.let { append("category: ").append(quoted(it)).append('\n') }
             append("---\n")
             c.source?.let { source ->
-                append("\n## Source material\n\n"); literal(source.text)
+                if (source.text.isNotEmpty()) {
+                    append("\n## Source material\n\n"); literal(source.text)
+                }
                 source.context?.let { context ->
-                    append("\n\n## Source context\n")
-                    for ((label, value) in listOf("Title" to context.title,"URL" to context.url,"Application" to context.application,"Filename" to context.filename)) value?.let {
-                        append("\n### ").append(label).append(" (").append(it.provenance).append(")\n\n"); literal(it.value)
+                    val fields = listOf("Title" to context.title,"URL" to context.url,"Application" to context.application,"Filename" to context.filename)
+                        .filter { (_, value) -> value != null && value.value.isNotEmpty() }
+                    if (fields.isNotEmpty()) {
+                        append("\n\n## Source context\n")
+                        for ((label, value) in fields) {
+                            append("\n### ").append(label).append(" (").append(value!!.provenance).append(")\n\n"); literal(value.value)
+                        }
                     }
                 }
             }

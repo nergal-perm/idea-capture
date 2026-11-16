@@ -1,6 +1,14 @@
 # Stage 1 installed acceptance record
 
-Acceptance is pending. Technical evidence below supports the text-only implementation; the owner-controlled fresh-login observation, personal source interaction and explicit practical acceptance remain open. Issue 27 must not close until the owner explicitly accepts. Workflow review (issue 28/A21) and the parent stage decision are separate.
+The owner completed guided manual acceptance on 2026-11-16, deemed current usage sufficient for evaluation and explicitly requested closure of issue 27 with remaining corrections tracked as new tasks. The [owner testing record](owner-testing-follow-up.md) contains the current P1–P12 results, installed build and known limitations; this later session supersedes the pending owner observations in the historical worksheet below. Workflow review (issue 28/A21) and the parent stage decision remain open.
+
+## Current owner acceptance and remaining work
+
+The accepted installed package is 0.1.0, manifest SHA256 `7ac14b7d316318ff47cc1dfa2029c4d990b704908b5a62b074fad8d17e69e783`. An empty-source Markdown-section correction was reproduced, checked against the actual backend and packaged owned-runtime artifact, installed and accepted by owner retest. Earlier engineering campaigns remain scoped to their recorded builds; this session does not claim a wholesale rerun against the updated package.
+
+Direct, Chromium, Zotero PDF/snapshot, draft replacement, Quit, local-save failure/recovery and offline automatic delivery were reviewed by the owner. Both uncertain-outcome decisions were exercised by the owner in a separate synthetic queue/backend/Inbox. A real logout/login produced no automatic UI and left both enabled headless services available on the owned runtime; the user manager and service invocations survived the transition, so cold startup after manager termination was not observed. P3 and P5 retain crash caveats; acceptance does not certify defect-free launch/exit behavior.
+
+Follow-up tasks are [launcher/window lifecycle #29](https://github.com/nergal-perm/idea-capture/issues/29), [keyboard controls #30](https://github.com/nergal-perm/idea-capture/issues/30), [fast-capture/source-focus design #31](https://github.com/nergal-perm/idea-capture/issues/31) and [opening-delay measurement #32](https://github.com/nergal-perm/idea-capture/issues/32). The [crash analysis](jpackage-launcher-crash-analysis.md) records the diagnosed native teardown failure and unresolved window-disappearance observation. Workflow review #28/A21 still requires the owner's evaluation and concrete practices for subsequent work. Parent #14 remains open pending that review and an explicit stage-completion decision accounting for known defects and evidence limits; stage 2 has not started.
 
 ## Build and platform registry
 
