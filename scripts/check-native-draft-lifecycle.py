@@ -90,6 +90,7 @@ public class DraftKeys {public static void main(String[] a)throws Exception {
             started=time.monotonic()
             result=subprocess.run([str(launcher),*args],input=json.dumps(source,ensure_ascii=False).encode() if source else b'',env=env,capture_output=True,timeout=35)
             assert result.returncode==0,result.stderr.decode()
+            assert b'pure virtual method called' not in result.stderr,result.stderr.decode()
             pid=int((client/'ui/process.pid').read_text())
             actions.append({'launchArgs':list(args),'ownerPid':pid,'launcherSeconds':round(time.monotonic()-started,3)})
             return pid
@@ -193,6 +194,7 @@ public class DraftKeys {public static void main(String[] a)throws Exception {
             except urllib.error.HTTPError as failure: assert failure.code==status
             else: raise AssertionError('UI entry access guard accepted invalid input')
         observe('Delivery queue','01-normal-queue')
+        queue_address=active()['address']
         initial_queue_floating=active()['floating']
         click('New capture','02-new-capture')
         observe('Your own comment','03-initial-small-form')
@@ -209,6 +211,7 @@ public class DraftKeys {public static void main(String[] a)throws Exception {
             (client/'ui/access.json').write_text(json.dumps(dict(access,token='synthetic-invalid-token')))
             rejected=subprocess.run([str(launcher),'--capture'],input=b'',env=env,capture_output=True,timeout=35)
             assert rejected.returncode!=0 and b'Cannot' in rejected.stderr,'Unconfirmed forward needs honest nonzero failure'
+            assert b'pure virtual method called' not in rejected.stderr,rejected.stderr.decode()
             assert int((client/'ui/process.pid').read_text())==owner_pid,'A forward failure must not create a second UI owner'
         finally: (client/'ui/access.json').write_text(original_access)
         observe('retained thought','04b-forward-access-failure-retains-draft')
@@ -221,6 +224,7 @@ public class DraftKeys {public static void main(String[] a)throws Exception {
         source_args=['--source-stdin','--return-window',ow['address'],'--return-pid',str(origin.pid)]
         assert launch(source_args,source)==owner_pid
         observe('Replace unsaved draft?','08-replacement-warning')
+        assert active()['address']==queue_address,'Source forwarding replaced the queue window instead of changing its content'
         click('Return to existing draft','09-return-to-existing')
         observe('retained thought','10-old-draft-intact')
         assert launch(source_args,source)==owner_pid
@@ -235,6 +239,7 @@ public class DraftKeys {public static void main(String[] a)throws Exception {
         wait_for(lambda:active().get('pid')==origin.pid,'dismiss returns original owned source')
         assert launch(['--capture'])==owner_pid
         observe('new author thought','17-failed-input-resumed')
+        assert active()['address']==queue_address,'Hidden UI did not resume its existing window'
         cp=subprocess.Popen([str(ROOT/'client-service/build/install/client-service/bin/client-service')],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         wait_for(lambda:get_queue(client)==[],'repaired service')
         click('Save','18-save-repaired')
@@ -266,7 +271,13 @@ public class DraftKeys {public static void main(String[] a)throws Exception {
         second=next(item['capture'] for item in get_queue(client) if item['capture']['id']!=capture['id'])
         assert second['comment']=='after restart thought' and second['source'] is None and second['category'] is None
         wait_for(lambda:active().get('pid')==origin.pid,'second save returns to source')
-        os.kill(owner_pid,15);owner_pid=None
+        assert launch()==owner_pid
+        observe('Delivery queue','25-queue-before-quit')
+        quitting_pid=owner_pid
+        click('Quit application (clears unsaved draft)','26-ordinary-quit')
+        wait_for(lambda:not (client/'ui/process.pid').exists(),'ordinary Quit releases UI ownership')
+        assert not any(w['pid']==quitting_pid for w in windows()),'Quit left the UI window mapped'
+        owner_pid=None
         benv=dict(os.environ,IDEA_CAPTURE_VAULT=str(vault),IDEA_CAPTURE_INBOX=str(inbox),IDEA_CAPTURE_BACKEND_STATE_DIR=str(backend),IDEA_CAPTURE_BACKEND_PORT=str(port))
         bp=subprocess.Popen([str(ROOT/'backend/build/install/backend/bin/backend')],env=benv,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         pending=get_queue(client)

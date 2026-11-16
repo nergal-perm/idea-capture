@@ -1,6 +1,30 @@
 # Linux jpackage launcher crash analysis
 
-Incident date: 2026-11-16. Status: diagnosed native launcher failure; remediation and regression verification remain open. This report records the investigation of the 08:32:08 UTC+04 incident and does not constitute product acceptance.
+Incident date: 2026-11-16. Status: native launcher correction installed and owner replay successful; verification is recorded below. This report retains the investigation of the 08:32:08 UTC+04 incident and its historical attribution limits; product acceptance is recorded separately.
+
+## Remediation work in issue 29
+
+The packaged native failure is reproducible even on rejected source JSON. The public command returns the intended exit code 2 while stderr contains `pure virtual method called` and `terminate called without an active exception`. An invalid JVM option similarly returns 1 while the native failure occurs. Therefore, checking only the public exit code misses the helper failure and does not establish the absence of crash notifications. Earlier launch-status-only probes passed for this reason; the regression now checks diagnostics as well as status. This observation does not mean the persistent UI owner crashed.
+
+Repacking with the observed Arch OpenJDK 21.0.13 produces the identical failing native library, SHA256 `96baabade22e203bb04d8a13f7de57a9c682afabb78d1d17e7b73e05a2b358db`, including destructible `nopLogAppender` and `standardLogAppender` symbols. Repacking the same application jars and the same owned 21.0.13 runtime with Arch OpenJDK 27 produces native library SHA256 `a7aa6174c9b5eb95b94dacd6ad8fcbe5749967182f9e660c2a90a51d3c14ff7b`; its symbols use `nopLogAppenderMemory` and `standardLogAppenderMemory`, matching the upstream correction. The invalid-input/native-launch regression passes against that app image. The full-runtime upgrade is unnecessary for this correction.
+
+The build now accepts `ideaCapture.packagingJavaHome` for jpackage tasks independently of compilation/jlink, and package creation refuses the failing image before replacing existing package output. Compose 1.9.3 sets task properties during its own configuration; an earlier task override was overwritten and an incremental build reused the old launcher. The override is applied after Compose configuration, and the selected packaging JDK is recorded as a task input. After correcting the configuration during investigation, the diagnostic artifact needed one forced `createDistributable --rerun`; ordinary subsequent builds track the explicit input. No notification filter or abnormal-exit suppression is used.
+
+The corrected installed package is version 0.1.0, manifest SHA256 `b738497b774671b552119c375432de40354c2e0e10a8d356c82d6fa5b6057c30`. The owner repeated capture from an open queue through Chromium, capture through Zotero PDF, successful Saves and ordinary Quit, reporting no problems. The post-replay observation found no live UI owner, both production services active/running, and zero matching core records for the corrected build and installed executable during the post-fix verification interval.
+
+| Verification | Result and scope |
+| --- | --- |
+| Rejected JSON and JVM options | PASS against the app image and installed owned-runtime launcher: intended exit codes 2 and 1 without native-abort diagnostics. The old image failed despite those same public exit codes. |
+| Cold/forward/hide/resume | PASS in isolated actual Omarchy UI: public readiness, one owner PID, same main-window address, source forwarding and reopening a hidden UI without native-abort diagnostics. |
+| Source route/window matrix | PASS all six production Chromium/Zotero adapter cases from visible queue, visible empty form and hidden UI, with source/clipboard OS boundaries stubbed and the real compositor restored before launching UI. Focus-checked screenshots showed the selected synthetic source; same owner/window retained. This is complemented by the owner's actual browser/reader replay, not presented as a six-case real-profile campaign. |
+| Draft replacement and save recovery | PASS actual shared Compose semantics: Dismiss/resume, return to existing draft, explicit replacement without merge, saved capture surviving service restart and UI-closed HTTPS delivery. The recovery campaign also passed actual SQLite readonly failure/repair and a lost postcommit response, including disabled incoming replacement while the immutable Save remains unresolved and recovery of the same capture identity/time/category after service restart. |
+| Packaged delivery | PASS complete `check-text-delivery.py --packaged` campaign: offline backlog, restart, permanent receipts, lost responses, conflicts, TLS errors, storage/publication faults and UI-independent delivery/cleanup. All storage and payloads were synthetic. |
+| Build and unit checks | PASS Kotlin build/type checks, JVM test tasks and 17 Python/Omarchy tests. Modules with no test source and the guarded form harness's default skipped tests are not counted as executed behavioral checks; the dedicated production campaigns supply that evidence. |
+| Review | Independent Standards and Spec reviews found no actionable implementation findings. The later source-matrix addition was reviewed separately. |
+
+The long OCR/physical-input native campaign was not completed: one run stopped on its focus guard, and a subsequent run exited with status 143 after the replacement stage. Neither is reported as PASS, and the reason for the latter termination was not established. The shorter native matrix, actual Compose draft checks, packaged delivery checks and owner replay provide separate evidence for the required behaviors. The standalone Zotero form campaign was discovered to require a live reader popup and was stopped with cleanup; it is not claimed as a completed automated campaign.
+
+No separate window-loss defect was reproduced in the corrected scenario. The observed queue-to-form change retained the same main window, and the owner confirmed successful replay. This does not retroactively prove that native teardown caused the original appearance of disappearance or that the persistent UI owner died then. Follow the [installed build procedure](installed-linux.md) and [native draft lifecycle checks](desktop-draft-lifecycle.md) when updating the package.
 
 ## Conclusion
 
@@ -51,10 +75,10 @@ No loss of saved captures was demonstrated by this investigation. The client que
 
 Unsaved drafts are memory-only by design. UI acceptance is not a durable local Save. The two inspected crashes do not demonstrate death of the persistent UI owner, but they also provide no independent verification of its draft contents. Before retrying an uncertain source entry, inspect the existing form and relevant saved output to avoid accidental replacement or a duplicate author-initiated capture.
 
-## Recommended correction
+## Original recommended correction
 
 1. Verify the jpackage launcher sources and patches used by the packaging toolchain against [OpenJDK JDK-8312488, commit 78a8a99](https://github.com/openjdk/jdk/commit/78a8a99d990dcc0b77c096bb2ca2c1bb86462e3f). The observed binary has the static appender layout replaced by that correction; do not assume the reported Java version guarantees inclusion of the fix.
-2. Rebuild the complete Linux application image with a packaging toolchain whose launcher includes the correction, or backport the correction into the launcher build used for this package. Confirm Compose/toolchain compatibility before choosing a replacement JDK. No particular replacement version or vendor has been verified in this investigation.
+2. Rebuild the complete Linux application image with a packaging toolchain whose launcher includes the correction, or backport the correction into the launcher build used for this package. Confirm Compose/toolchain compatibility before choosing a replacement JDK. At the time of the initial diagnosis, no particular replacement version or vendor had been verified; the issue-29 work above now records the measured toolchain.
 3. Produce and verify a new content-addressed release through the existing [Linux distribution workflow](installed-linux.md). Updating only the machine's default Java cannot replace the existing release's bundled `app/lib/libapplauncher.so`.
 4. Preserve the separate UI owner, bounded readiness handshake and durable headless queue model. Suppressing SIGABRT notifications or ignoring abnormal launcher exits does not correct the teardown defect and could conceal a genuine launch failure.
 5. Investigate queue-window disappearance as an additional lifecycle issue until a controlled observation connects it to a cause. Record the exact process role, window state, readiness outcome and source-entry result rather than treating PID survival as sufficient evidence.

@@ -21,4 +21,13 @@ compose.desktop { application {
 
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 
+afterEvaluate {
+    providers.gradleProperty("ideaCapture.packagingJavaHome").orNull?.let { packagingHome ->
+        tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>().configureEach {
+            javaHome.set(packagingHome)
+            inputs.property("ideaCapture.packagingJavaHome", packagingHome)
+        }
+    }
+}
+
 tasks.register("formHarnessClasspath") { dependsOn("testClasses"); doLast { file("build/form-classpath.txt").writeText(sourceSets["test"].runtimeClasspath.asPath) } }

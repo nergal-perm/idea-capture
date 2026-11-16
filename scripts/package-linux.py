@@ -5,6 +5,7 @@ import importlib.util
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import zipfile
 
@@ -15,6 +16,7 @@ parser.add_argument('--output',type=Path,default=root/'build/idea-capture-linux'
 args = parser.parse_args()
 for required in [args.image/'bin/IdeaCapture', args.image/'lib/runtime/lib/server/libjvm.so', root/'scripts/capture-chromium.py', root/'scripts/capture-zotero.py', root/'integrations/zotero/manifest.json', root/'integrations/zotero/bootstrap.js', root/'apps/omarchy/manifest.json', root/'apps/omarchy/Capture.qml']:
     if not required.is_file(): raise SystemExit('Required platform/source asset missing; build the complete integrated target first')
+subprocess.run([sys.executable, str(root/'scripts/check-launcher-exit.py'), str(args.image/'bin/IdeaCapture')], check=True)
 if args.output.exists():
     if not (args.output/'manifest.json').exists(): raise SystemExit('Refusing to replace a directory without an existing package manifest')
     shutil.rmtree(args.output)
