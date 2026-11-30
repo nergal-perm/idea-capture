@@ -129,11 +129,25 @@ fun main(args: Array<String>) {
     }
 }
 
+private fun sendFactoryCapture(text: String) {
+    val process = ProcessBuilder("agent-factory", "capture")
+        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+        .redirectError(ProcessBuilder.Redirect.DISCARD)
+        .start()
+    try {
+        process.outputStream.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+        check(process.waitFor() == 0)
+    } finally {
+        process.destroy()
+    }
+}
+
 @Composable
 fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMaterial(), onExit: () -> Unit, entries: kotlinx.coroutines.channels.ReceiveChannel<UiEntry>? = null,
     initialEntry: UiEntry = UiEntry(captureEntry, initialSource), onReturn: (UiEntry?) -> Unit = { onExit() },
     onQuit: (() -> Unit)? = null, onShow: () -> Unit = {}, onCaptureMode: (Boolean) -> Unit = {}, platformError: String? = null) {
     val client = remember { ServiceClient() }
+    val factoryAvailable = remember { System.getProperty("os.name") == "Linux" }
     val scope = rememberCoroutineScope()
     var returnEntry by remember { mutableStateOf<UiEntry?>(initialEntry.takeIf { captureEntry }) }
     var incoming by remember { mutableStateOf<UiEntry?>(null) }
@@ -151,6 +165,13 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
     var queueError by remember { mutableStateOf<String?>(null) }
     var resolutionError by remember { mutableStateOf<String?>(null) }
     var resolvingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    fun clearDraft() {
+        comment = ""; source = SourceMaterial(); category = null; submission = null; command = null
+    }
+    fun closeCapture() {
+        if (returnEntry == null) form = false else onReturn(returnEntry)
+        returnEntry = null
+    }
     fun hasDraft() = source != SourceMaterial() || comment.isNotEmpty() || category != null || submission != null
     fun accept(entry: UiEntry) {
         source = entry.source ?: SourceMaterial(); comment = ""; category = null
@@ -179,6 +200,36 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
             delay(2000)
         }
     }
+    val sendToFactory: () -> Unit = send@ {
+        if (submitting || submission != null || message != null) return@send
+        val context = source.context
+        val details = listOf(
+            "Title" to context?.title?.value,
+            "Link" to context?.url?.value,
+            "Application" to context?.application?.value,
+            "Filename" to context?.filename?.value,
+        ).mapNotNull { (label, value) -> value?.takeIf { it.isNotEmpty() }?.let { "$label: $it" } }
+        val text = (listOf(comment, source.text) + details).filter { it.isNotEmpty() }.joinToString("\n\n")
+        if (text.isBlank()) {
+            error = "Введите текст для отправки в Фабрику."
+            return@send
+        }
+        submitting = true
+        error = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { sendFactoryCapture(text) }
+                clearDraft()
+                closeCapture()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = "Не удалось подтвердить отправку в Фабрику. Черновик сохранён в форме."
+            } finally {
+                submitting = false
+            }
+        }
+    }
     MaterialTheme {
         Surface(Modifier.fillMaxSize()) {
             if (form) {
@@ -198,13 +249,12 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
                                         capturedAt = OffsetDateTime.now().toString(), source = source.takeUnless { it.text.isEmpty() && it.context == null }, category = category).also { command = it }
                                     val saved = withContext(Dispatchers.IO) { client.save(id, input) }
                                     // Account in memory first. ACK failure must never revive this save.
-                                    comment = ""; source = SourceMaterial(); category = null; submission = null; command = null
+                                    clearDraft()
                                     scope.launch(Dispatchers.IO) { runCatching { client.account(saved) } }
                                     message = "Saved on this device"
                                     delay(900)
                                     message = null
-                                    if (returnEntry == null) form = false else onReturn(returnEntry)
-                                    returnEntry = null
+                                    closeCapture()
                                 } catch (failure: SaveNotStarted) {
                                     // A recovery outage cannot erase the identity of an earlier ambiguous PUT.
                                     if (!recovering) { submission = null; command = null }
@@ -220,7 +270,8 @@ fun CaptureApp(captureEntry: Boolean, initialSource: SourceMaterial = SourceMate
                                 finally { submitting = false }
                             }
                         }
-                    }, onDismiss = { if (returnEntry != null) onReturn(returnEntry) else form = false }) }
+                    }, onDismiss = { if (returnEntry != null) onReturn(returnEntry) else form = false },
+                    onSendToFactory = if (factoryAvailable) sendToFactory else null) }
             } else {
                 Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) { QueueScreen(queue, queueError ?: resolutionError, onNewCapture = { form = true },

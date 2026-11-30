@@ -43,6 +43,19 @@ class FormHarness {
         exited = false
         save()
     }
+    @Test fun factoryCaptureClosesFormBeforeTitleIsReady() {
+        val directory = System.getenv("TEST_FACTORY_TICKETS")
+        org.junit.Assume.assumeTrue(directory != null)
+        val comment = "  Идея о пересмотре решения\nвторая строка  "
+        ui.setContent { CaptureApp(true, onExit = { exited = true }) }
+        enter("Your own comment", comment)
+        ui.onNodeWithText("Отправить в Фабрику").performClick()
+        ui.waitUntil(4000) { exited }
+        val ticket = java.io.File(checkNotNull(directory)).listFiles()!!.single { it.extension == "md" }.readText()
+        org.junit.Assert.assertTrue(ticket.contains("status: \"pending-title\""))
+        org.junit.Assert.assertTrue(ticket.endsWith(comment))
+    }
+
     @Test fun sourceOnlyCaptureTravelsThroughTheActualForm() {
         ui.setContent { CaptureApp(true, onExit = { exited = true }) }
         enter("Source material", "  Цитата 🐈\nnext line\n  ")

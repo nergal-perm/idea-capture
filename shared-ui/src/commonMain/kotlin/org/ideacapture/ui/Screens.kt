@@ -17,7 +17,7 @@ import org.ideacapture.*
 fun CaptureForm(source: SourceMaterial, comment: String, category: String?, editable: Boolean,
     busy: Boolean, recovering: Boolean, error: String?, message: String?,
     onSource: (SourceMaterial) -> Unit, onComment: (String) -> Unit, onCategory: (String?) -> Unit,
-    onSave: () -> Unit, onDismiss: () -> Unit) {
+    onSave: () -> Unit, onDismiss: () -> Unit, onSendToFactory: (() -> Unit)? = null) {
     val commentFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { commentFocus.requestFocus() }
     Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -56,6 +56,9 @@ fun CaptureForm(source: SourceMaterial, comment: String, category: String?, edit
         message?.let { Text(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(enabled = !busy, onClick = onSave) { Text(if (busy) "Saving…" else if (recovering) "Retry save" else "Save") }
+            onSendToFactory?.let { send ->
+                OutlinedButton(enabled = editable && !busy, onClick = send) { Text("Отправить в Фабрику") }
+            }
             TextButton(onClick = onDismiss) { Text("Dismiss") }
         }
         Text("Draft stays in memory while the app runs. Quit or restart clears it.", style = MaterialTheme.typography.caption)

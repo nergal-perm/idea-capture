@@ -8,6 +8,10 @@ The menu action is `idea-capture --capture`; plain `idea-capture` opens the queu
 
 The **Capture copied Chromium selection** menu action uses stable `idea-capture-chromium`; **Idea Capture queue** opens the queue. The Chromium command accepts an immediately preceding ordinary Copy while Chromium remains the active source. Zotero uses the reviewed reader XPI and stable `idea-capture-zotero` helper. See the [Chromium](../../docs/development/chromium-source.md) and [Zotero](../../docs/development/zotero-source.md) instructions. Legacy TOML configuration is retained externally for rollback; production configuration is the installed `stage1.json`.
 
+## Send to Agent Factory
+
+On Linux, the Compose capture form offers **Отправить в Фабрику**. It sends the entered comment, source text and available source context as UTF-8 to `agent-factory capture` on stdin. Install the separate Agent Factory CLI on the desktop process's `PATH`. A successful local capture closes the form immediately. If the command fails, the form retains the draft and shows an error.
+
 ## Validation
 
 ```sh
