@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "eugene.daily-capture",
+  "name": "Idea Capture",
+  "version": "0.4.0",
+  "author": "Idea Capture contributors",
+  "description": "Send a text capture and optional category to the local Agent Factory.",
+  "kinds": [
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "Capture.qml"
+  }
+}

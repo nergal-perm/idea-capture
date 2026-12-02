@@ -1,0 +1,6 @@
+[Unit]
+Description=Process local Agent Factory captures
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/agent-factory poll

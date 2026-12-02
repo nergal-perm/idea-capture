@@ -26,7 +26,7 @@ git hook run pre-commit
 
 ## Current state
 
-This checkout contains product specifications and source adapters. The Chromium and Zotero adapters require a separately supplied capture application that implements the planned source-input protocol.
+Run `make install-omarchy-plugin` to install or update the local plugin and Agent Factory CLI together. The [Omarchy plugin](apps/omarchy/README.md) provides a text capture form and sends its text and optional category to the bundled Agent Factory CLI. The Chromium and Zotero adapters target a separate application with the source-input protocol described in the stage 1 plan.
 
 The [Wayfinder map](https://github.com/nergal-perm/idea-capture/issues/1) tracks the decisions leading to an agreed specification for the entire tool and an ordered implementation plan. The product vision can evolve along the way. The [planned stack](https://github.com/nergal-perm/idea-capture/issues/10#issuecomment-6883781978) is owner-approved. Detailed API schemas and delivery implementation, exact compatible dependencies, and remaining speech pipeline choices still need implementation-stage specification. The delivery contract chooses HTTPS over Tailscale, versioned JSON capture descriptions, separate file uploads, and status queries. See [GLOSSARY.md](GLOSSARY.md) for domain terminology.
 

@@ -1,0 +1,8 @@
+{
+  "idea-capture": {
+    "icon": "󰎞",
+    "label": "Idea Capture",
+    "description": "Send a text capture to Agent Factory",
+    "action": "omarchy-shell shell summon eugene.daily-capture '{}'"
+  }
+}
