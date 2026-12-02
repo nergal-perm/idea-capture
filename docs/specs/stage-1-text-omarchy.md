@@ -374,11 +374,7 @@ owner's real filesystem merely to demonstrate storage failure.
   for optional categories, multiline entry, form interaction and source fidelity.
   Their context-date and legacy rendering expectations are superseded by the
   accepted lifecycle; they must not reintroduce that behavior into Compose.
-- The retained Kotlin research supplies examples of real HTTPS/status exchange,
-  lost acknowledgment after a receipt and uncertainty before a receipt. Its
-  disposable Inbox, explicit drain calls, isolated SSH forwarding and Java/Swing
-  lifecycle demonstrations are not production scheduling, deployment or Compose
-  acceptance. Reproduce applicable cases on the selected implementation.
+- Verify HTTPS status exchange, loss of acknowledgment after a receipt, and uncertainty before a receipt on the deployed implementation.
 - Record criterion ID, artifact/build version, platform, preconditions,
   repeatable steps, expected/observed results and sanitized evidence. Mark
   unperformed checks explicitly. Keep private captures/configuration outside

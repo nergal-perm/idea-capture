@@ -1,5 +1,7 @@
 # Technology boundaries
 
+This document specifies the planned architecture.
+
 Owner-approved decisions recorded during the design discussion for
 [issue #10](https://github.com/nergal-perm/idea-capture/issues/10).
 The owner confirmed the consolidated design and #10 was

@@ -1,5 +1,7 @@
 # Implementation roadmap
 
+This roadmap describes planned work and acceptance criteria.
+
 Owner-approved implementation roadmap for
 [issue #11](https://github.com/nergal-perm/idea-capture/issues/11).
 The owner accepted the consolidated document after the design discussion.

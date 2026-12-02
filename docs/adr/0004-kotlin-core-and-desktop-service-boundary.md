@@ -1,5 +1,7 @@
 # Use Kotlin shared logic and separate desktop service/UI in one repository
 
+This decision records the planned implementation.
+
 Owner-confirmed [resolution of #10](https://github.com/nergal-perm/idea-capture/issues/10#issuecomment-6883781978).
 
 The owner selected Kotlin for the shared executable client core and backend

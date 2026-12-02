@@ -15,9 +15,3 @@ service-account*.json
 *.pfx
 *.jks
 /AGENTS.override.md
-
-# Kotlin build outputs and machine-local Android settings
-.gradle/
-.kotlin/
-**/build/
-local.properties
