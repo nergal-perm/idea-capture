@@ -20,7 +20,7 @@ codex_home = "/absolute/path/to/dedicated-codex-home"
 # instruction = "/absolute/path/to/research.md"
 ```
 
-Keep the ticket directory, vault, and dedicated Codex home separate. Research reads tickets and vault notes through Bubblewrap and writes a structured result that Agent Factory validates before updating the ticket. The default instruction ships alongside the CLI. An optional user timer can call `poll` once a minute using the unit files in [systemd/](systemd/). The combined installer updates the executable used by existing units.
+Keep the ticket directory, vault, and dedicated Codex home separate. Research reads tickets and vault notes through Bubblewrap and writes a structured result that Agent Factory validates before updating the ticket. The default instruction ships alongside the CLI. The combined installer copies the [systemd user unit files](systemd/) to `$XDG_CONFIG_HOME/systemd/user` (normally `~/.config/systemd/user`), reloads the user manager, and enables and starts `agent-factory.timer`. The timer calls `poll` once a minute. Check it with `systemctl --user status agent-factory.timer`.
 
 Run the CLI checks from the repository root:
 

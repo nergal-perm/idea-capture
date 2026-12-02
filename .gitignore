@@ -15,3 +15,5 @@ service-account*.json
 *.pfx
 *.jks
 /AGENTS.override.md
+
+.idea/

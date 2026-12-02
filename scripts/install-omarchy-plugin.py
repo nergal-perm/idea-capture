@@ -107,10 +107,27 @@ def install_release(inputs: dict[str, Path], plugins: Path, previous: Path | Non
         print(f"Previous plugin entry ({previous.name}): {backup}")
 
 
+def install_systemd_units(source: Path, config_home: Path) -> None:
+    units = config_home / "systemd/user"
+    units.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".agent-factory-", dir=units) as folder:
+        staging = Path(folder)
+        for name in ("agent-factory.service", "agent-factory.timer"):
+            unit = staging / name
+            shutil.copyfile(source / name, unit)
+            unit.chmod(0o644)
+        for unit in staging.iterdir():
+            unit.replace(units / unit.name)
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "--user", "enable", "--now", "agent-factory.timer"], check=True)
+    print("Agent Factory timer enabled and started.")
+
+
 def main() -> int:
     config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config").resolve()
+    factory = Path(sys.argv[2])
     try:
-        install(Path(sys.argv[1]), Path(sys.argv[2]), config_home / "omarchy", Path.home() / ".local/bin/agent-factory")
+        install(Path(sys.argv[1]), factory, config_home / "omarchy", Path.home() / ".local/bin/agent-factory")
     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Omarchy plugin installation failed: {error}", file=sys.stderr)
         return 1
@@ -118,6 +135,11 @@ def main() -> int:
     shell = shutil.which("omarchy-shell")
     if not shell or subprocess.run([shell, "shell", "rescanPlugins"]).returncode:
         print("Plugin installed on disk. Omarchy will discover it when the shell next starts or rescans.", file=sys.stderr)
+    try:
+        install_systemd_units(factory / "systemd", config_home)
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"Plugin and CLI installed, but Agent Factory timer setup failed: {error}", file=sys.stderr)
+        return 1
     return 0
 
 

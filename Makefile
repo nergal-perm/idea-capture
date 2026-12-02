@@ -3,7 +3,7 @@
 .PHONY: help install-omarchy-plugin validate-omarchy-plugin
 
 help:
-	@printf '%s\n' 'install-omarchy-plugin   Install or update the Omarchy plugin and Agent Factory' \
+	@printf '%s\n' 'install-omarchy-plugin   Install the Omarchy plugin, Agent Factory, and its user timer' \
 		'validate-omarchy-plugin  Validate the Omarchy plugin manifest and entry points'
 
 install-omarchy-plugin:
